@@ -20,6 +20,7 @@ const parts = {
   listings: [{ tokenId: 2, price: 100, timeMillis: 5, uniqueIdentifier: P('s') }],
   chart: [[1000, 1, 2, 0, 1, 0]],
   resources: [{ tokenId: 2, resources: { thumb: 'https://x/t.jpg', url: 'https://x/v.mp4' } }, { tokenId: 1, resources: { canisterId: 'aaaaa-aa' } }],
+  daily: { registryHolders: { x: [86400000, 172800000], y: [2, 3] }, listings: { x: [86400000], y: [1] } },
 };
 
 test('Import schreibt alle Teile und ist wiederholbar', () => {
@@ -32,6 +33,20 @@ test('Import schreibt alle Teile und ist wiederholbar', () => {
   assert.equal(c.name, "Bob's Bots");
   assert.equal(c.floor, 100);
   assert.equal((db.prepare("SELECT principal FROM owners WHERE token=0").get() as any).principal, 'p1');
+  assert.equal(n('charts'), 3);
+});
+
+test('Import setzt vom Indexer abgefragte Sammlungen nicht zurück', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(schema);
+  for (const s of collectionSql('aaaaa-aa', parts)) db.exec(s);
+  db.exec("UPDATE collections SET indexed_at=9, floor=777; UPDATE owners SET account='neu' WHERE token=0; DELETE FROM listings;");
+  for (const s of collectionSql('aaaaa-aa', parts, true)) db.exec(s);
+  const c: any = db.prepare('SELECT floor, indexed_at FROM collections').get();
+  assert.deepEqual([c.floor, c.indexed_at], [777, 9]);
+  assert.equal((db.prepare('SELECT account FROM owners WHERE token=0').get() as any).account, 'neu');
+  assert.equal((db.prepare('SELECT count(*) n FROM listings').get() as any).n, 0);
+  assert.equal((db.prepare('SELECT count(*) n FROM primary_sales').get() as any).n, 1);
 });
 
 test('Lange INSERTs werden unter 100 KB geteilt', () => {

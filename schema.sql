@@ -55,3 +55,9 @@ CREATE TABLE IF NOT EXISTS stats_history (
   cid TEXT NOT NULL, t INTEGER NOT NULL, supply INTEGER, holders INTEGER, listed INTEGER, sellers INTEGER, floor INTEGER,
   PRIMARY KEY (cid, t)
 );
+-- Tages-Verläufe aus dem nftGeek-Abzug. id = Sammlung oder Ledger. kind: holders, listed, sellers (Sammlung),
+-- tx, accounts_new, uniques, volume, volume_usd (Token).
+CREATE TABLE IF NOT EXISTS charts (id TEXT NOT NULL, kind TEXT NOT NULL, day INTEGER NOT NULL, v REAL, PRIMARY KEY (id, kind, day));
+-- Token-Kennzahlen und Top-Halter, Stand nftGeek-Abzug (die Ledger kennen keine Halterzahl und keine Rangliste).
+CREATE TABLE IF NOT EXISTS ledger_stats (id TEXT PRIMARY KEY, holders INTEGER, tx INTEGER, t INTEGER);
+CREATE TABLE IF NOT EXISTS token_holders (ledger TEXT NOT NULL, rank INTEGER NOT NULL, account TEXT, amount REAL, PRIMARY KEY (ledger, rank));

@@ -86,7 +86,7 @@ export function ownerChanges(before: Map<number, string>, owners: { token: numbe
 const MAX = 90_000; // D1 erlaubt 100 KB je Anweisung
 
 export const q = (v: unknown): string =>
-  v === null || v === undefined ? 'NULL' : typeof v === 'number' ? (Number.isFinite(v) ? String(Math.trunc(v)) : 'NULL') : `'${String(v).replaceAll("'", "''")}'`;
+  v === null || v === undefined ? 'NULL' : typeof v === 'number' ? (Number.isFinite(v) ? String(v) : 'NULL') : `'${String(v).replaceAll("'", "''")}'`;
 
 // Mehrzeilige INSERTs, jeder unter MAX Bytes.
 export function inserts(head: string, rows: unknown[][]): string[] {

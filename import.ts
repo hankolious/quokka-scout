@@ -12,6 +12,7 @@ type Id = { id: string } | undefined;
 export type Parts = {
   meta?: { canisterId: string; name?: string; alias?: string; interface?: string };
   summary?: any; market?: any; transactions?: any[]; saleTransactions?: any[]; registry?: any[]; listings?: any[]; chart?: any[][]; resources?: any[];
+  daily?: Record<string, { x: number[]; y: number[] } | undefined>;
 };
 
 const VIDEO = /\.(mp4|webm|mov)(\?|$)/i;
@@ -25,11 +26,17 @@ export function mediaRow(r: any): [string | null, string | null] | null {
   return null;
 }
 
-// Alle Anweisungen für eine Sammlung.
-export function collectionSql(cid: string, p: Parts): string[] {
+const KIND: Record<string, string> = { registryHolders: 'holders', listings: 'listed', listingsHolders: 'sellers',
+  transactions: 'tx', transactionsNewAccounts: 'accounts_new', transactionsUniques: 'uniques', transactionsVolume: 'volume', transactionsVolumeUsd: 'volume_usd' };
+export const chartSql = (id: string, daily: Parts['daily'] = {}) => Object.entries(daily).flatMap(([k, c]) => c && KIND[k]
+  ? inserts('INSERT OR REPLACE INTO charts (id,kind,day,v)', c.x.map((x, i) => [id, KIND[k], x, c.y[i]])) : []);
+
+// Alle Anweisungen für eine Sammlung. Hat der Indexer sie schon abgefragt, bleiben Besitzer, Listings und Kennzahlen
+// vom Indexer; aus dem Archiv kommen dann nur Verkäufe, Erstverkäufe, Bilder und Verläufe dazu.
+export function collectionSql(cid: string, p: Parts, indexed = false): string[] {
   const s = p.summary ?? {}, m = p.market ?? {}, meta = p.meta ?? s.collection ?? m.collection ?? {};
   const id = (x: Id) => x?.id ?? null;
-  const sql = [
+  const sql = indexed ? [`DELETE FROM primary_sales WHERE cid=${q(cid)};`] : [
     `INSERT OR REPLACE INTO collections (id,name,alias,interface,supply,floor,floor_usd,listed,holders,volume,volume_usd,sales,first_sale,last_sale,indexed_at) VALUES (${[
       cid, (meta.name ?? cid).trim(), meta.alias, meta.interface, m.registryTotal ?? s.registryTotal, m.floorPrice, m.floorPriceUsd, m.listingSize,
       m.uniqueRegistryAccountIdentifiers, s.transactionsVolume, s.transactionsVolumeUsd, s.transactions, s.firstTransactionTimeMillis,
@@ -42,13 +49,16 @@ export function collectionSql(cid: string, p: Parts): string[] {
     (p.transactions ?? []).map(t => [cid, t.tokenId, t.timeMillis, t.price, t.priceUsd, id(t.buyerUniqueIdentifier), id(t.sellerUniqueIdentifier), 'archiv'])));
   sql.push(...inserts('INSERT INTO primary_sales (cid,t,price,price_usd,buyer,seller,tokens)',
     (p.saleTransactions ?? []).map(t => [cid, t.timeMillis, t.price, t.priceUsd, id(t.buyerUniqueIdentifier), id(t.sellerUniqueIdentifier), JSON.stringify(t.tokenIds ?? [])])));
-  sql.push(...inserts('INSERT OR REPLACE INTO owners (cid,token,account,principal)',
-    (p.registry ?? []).flatMap(r => (r.tokenIds ?? []).map((tok: number) => [cid, tok, id(r.uniqueIdentifier), id(r.principal)]))));
-  sql.push(...inserts('INSERT OR REPLACE INTO listings (cid,token,price,price_usd,seller,t)',
-    (p.listings ?? []).map(l => [cid, l.tokenId, l.price, l.priceUsd, id(l.uniqueIdentifier), l.timeMillis])));
+  if (!indexed) {
+    sql.push(...inserts('INSERT OR REPLACE INTO owners (cid,token,account,principal)',
+      (p.registry ?? []).flatMap(r => (r.tokenIds ?? []).map((tok: number) => [cid, tok, id(r.uniqueIdentifier), id(r.principal)]))));
+    sql.push(...inserts('INSERT OR REPLACE INTO listings (cid,token,price,price_usd,seller,t)',
+      (p.listings ?? []).map(l => [cid, l.tokenId, l.price, l.priceUsd, id(l.uniqueIdentifier), l.timeMillis])));
+  }
   sql.push(`DELETE FROM media WHERE cid=${q(cid)};`, ...inserts('INSERT OR REPLACE INTO media (cid,token,thumb,url)',
     (p.resources ?? []).flatMap(r => { const m = mediaRow(r.resources ?? {}); return m ? [[cid, r.tokenId, ...m]] : []; })));
   sql.push(...inserts('INSERT OR REPLACE INTO floor_history (cid,t,o,h,l,c)', (p.chart ?? []).map(r => [cid, r[0], r[1], r[2], r[3], r[4]])));
+  sql.push(...chartSql(cid, p.daily));
   return sql;
 }
 
@@ -61,6 +71,7 @@ export function readCollection(dir: string, meta?: Parts['meta']): Parts {
     transactions: f('collection-transactions')?.transactions, saleTransactions: f('collection-saleTransactions')?.saleTransactions,
     registry: f('collection-registry')?.registry, listings: f('collection-listings')?.listings, chart: f('chart-collection-floorPrice')?.chart,
     resources: f('collection-resources')?.resources,
+    daily: Object.fromEntries(['registryHolders', 'listings', 'listingsHolders'].map(k => [k, f('chart-daily-' + k)?.chart])),
   };
 }
 
@@ -76,11 +87,26 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   for (const c of metas.keys()) if (!dirs.includes(c)) dirs.push(c);
   let file = 0, buf: string[] = [], size = 0, stmts = 0;
   const flush = () => { if (buf.length) { writeFileSync(join(out, `${String(file++).padStart(4, '0')}.sql`), buf.join('\n')); buf = []; size = 0; } };
-  for (const c of dirs) {
-    for (const s of collectionSql(c, readCollection(join(archiv, c), metas.get(c)))) { buf.push(s); size += s.length; stmts++; if (size > 25_000_000) flush(); }
+  // Vom Indexer schon abgefragte Sammlungen nicht auf Archivstand zurücksetzen.
+  let indexed = new Set<string>();
+  try {
+    const r = JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', 'scout', '--local', '--json', '--command', 'SELECT id FROM collections WHERE indexed_at IS NOT NULL'], { cwd: here }).toString());
+    indexed = new Set(r[0].results.map((x: any) => x.id));
+  } catch { /* leere Datenbank */ }
+  console.log(`${indexed.size} Sammlungen schon vom Indexer, dort nur Verkäufe, Bilder und Verläufe aus dem Archiv`);
+  for (const c of dirs.filter(d => d !== 'tokens')) {
+    for (const s of collectionSql(c, readCollection(join(archiv, c), metas.get(c)), indexed.has(c))) { buf.push(s); size += s.length; stmts++; if (size > 25_000_000) flush(); }
   }
   const ledgers = read(join(archiv, 'tokens.json.gz'))?.tokens ?? [];
   buf.push('DELETE FROM ledgers;', ...inserts('INSERT INTO ledgers (id,symbol,name,decimals)', ledgers.map((t: any) => [t.canisterId, t.tokenSymbol, t.name, t.decimals])));
+  for (const t of ledgers) {
+    const d = join(archiv, 'tokens', t.canisterId), f = (n: string) => read(join(d, n + '.json.gz'));
+    const sum = f('summary')?.summary, top = f('topHolders')?.data?.topHolders ?? [];
+    if (sum) buf.push(`INSERT OR REPLACE INTO ledger_stats (id,holders,tx,t) VALUES (${[t.canisterId, sum.holders, sum.transactions, Date.UTC(2026, 11, 19)].map(q).join(',')});`);
+    buf.push(`DELETE FROM token_holders WHERE ledger=${q(t.canisterId)};`, ...inserts('INSERT INTO token_holders (ledger,rank,account,amount)',
+      top.map((h: any, i: number) => [t.canisterId, i + 1, h.uniqueIdentifier?.id, h.amount])));
+    buf.push(...chartSql(t.canisterId, Object.fromEntries(['transactions', 'transactionsNewAccounts', 'transactionsUniques', 'transactionsVolume', 'transactionsVolumeUsd'].map(k => [k, f('chart-daily-' + k)?.chart]))));
+  }
   flush();
   console.log(`${dirs.length} Sammlungen, ${stmts} Anweisungen, ${file} Dateien in ${out}`);
   execFileSync('npx', ['wrangler', 'd1', 'execute', 'scout', '--local', '--file', join(here, 'schema.sql')], { cwd: here, stdio: 'inherit' });
