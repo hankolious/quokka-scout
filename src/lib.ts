@@ -53,7 +53,7 @@ const text = (p: any) => (typeof p === 'string' ? p : p.toText());
 export function extSales(canister: string, txs: any[]) {
   const out: { token: number; t: number; price: number; buyer: string; seller: string }[] = [];
   for (const x of txs) {
-    const token = tokenIndex(x.token, canister);
+    const token = typeof x.token === 'string' ? tokenIndex(x.token, canister) : Number(x.token);
     if (token === null) continue;
     out.push({ token, t: Number(BigInt(x.time) / 1_000_000n), price: Number(x.price), buyer: x.buyer, seller: text(x.seller) });
   }

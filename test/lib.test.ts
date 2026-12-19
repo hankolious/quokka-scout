@@ -18,6 +18,11 @@ test('Indexer-Parser: EXT-Verkauf wird wie im Archiv gespeichert', () => {
   assert.deepEqual(s, { token: 2104, t: 1795321316071, price: 20000000000, buyer: '3ee92452ba07088ca20d90b5a69e495b8403d9ff83033d47d051c830ba4e1bc9', seller: '2npbb-r54ks-3z2gh-vu3tn-2oyk6-uq2xn-vzsrb-s35x2-hl2tm-nelqk-bqe' });
 });
 
+test('Indexer-Parser: neuere EXT-Form mit Token-Index und Account-ID als Verkäufer', () => {
+  const [s] = extSales(POKED, [{ token: 7, time: 2_000_000n, price: 5n, buyer: 'aa', seller: 'bb' }]);
+  assert.deepEqual(s, { token: 7, t: 2, price: 5, buyer: 'aa', seller: 'bb' });
+});
+
 test('Account-ID aus Principal (Paar aus der nftGeek-Registry)', () => {
   assert.equal(accountId('swzv3-ndtn7-mttwa-3i3x5-7hb2g-tsy63-cjsue-6kfc5-xfoet-xy4fz-7ae'), 'a200e3034e0038ff18614b5d58c2a03ed2b237c4c0a32c566bd30f58aba2763f');
 });

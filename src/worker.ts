@@ -1,0 +1,157 @@
+// Quokka Scout: API und Indexer in einem Worker. Lesen per GET /api/..., Indexer per Cron oder POST /api/admin/...
+import { Actor, HttpAgent } from '@icp-sdk/core/agent';
+import { Principal } from '@icp-sdk/core/principal';
+import { accountId, extListings, extSales, floor, icrc7Owners, inserts } from './lib.ts';
+
+type Env = { DB: D1Database; IC_HOST: string; BATCH: string; ADMIN_TOKEN?: string };
+
+const ext = ({ IDL }: any) => {
+  const Listing = IDL.Record({ locked: IDL.Opt(IDL.Int), seller: IDL.Principal, price: IDL.Nat64 });
+  const Tx = IDL.Record({ token: IDL.Text, seller: IDL.Principal, price: IDL.Nat64, buyer: IDL.Text, time: IDL.Int });
+  return IDL.Service({
+    getRegistry: IDL.Func([], [IDL.Vec(IDL.Tuple(IDL.Nat32, IDL.Text))], ['query']),
+    // Metadaten unterscheiden sich je Canister, reserved nimmt jede Form an.
+    listings: IDL.Func([], [IDL.Vec(IDL.Tuple(IDL.Nat32, Listing, IDL.Reserved))], ['query']),
+    transactions: IDL.Func([], [IDL.Vec(Tx)], ['query']),
+  });
+};
+// Neuere EXT-Canister (Toniq): Token als Index, Verkäufer als Account-ID.
+const ext2 = ({ IDL }: any) => IDL.Service({
+  transactions: IDL.Func([], [IDL.Vec(IDL.Record({ token: IDL.Nat32, seller: IDL.Text, price: IDL.Nat64, buyer: IDL.Text, time: IDL.Int }))], ['query']),
+});
+const icrc7 = ({ IDL }: any) => {
+  const Account = IDL.Record({ owner: IDL.Principal, subaccount: IDL.Opt(IDL.Vec(IDL.Nat8)) });
+  return IDL.Service({
+    icrc7_tokens: IDL.Func([IDL.Opt(IDL.Nat), IDL.Opt(IDL.Nat)], [IDL.Vec(IDL.Nat)], ['query']),
+    icrc7_owner_of: IDL.Func([IDL.Vec(IDL.Nat)], [IDL.Vec(IDL.Opt(Account))], ['query']),
+  });
+};
+
+const tryCall = async <T>(p: Promise<T>): Promise<T | null> => { try { return await p; } catch (e) { console.error(String(e).slice(0, 300)); return null; } };
+
+// Eine Sammlung vom Mainnet holen (nur Query-Calls) und in D1 schreiben. Gibt gezählte Zeilen zurück.
+export async function indexCollection(env: Env, cid: string, iface: string) {
+  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const now = Date.now();
+  const sql: string[] = [];
+  let owners: { token: number; account: string; principal: string | null }[] | null = null;
+  let listings: ReturnType<typeof extListings> | null = null;
+  let sales: ReturnType<typeof extSales> = [];
+
+  if (iface === 'EXT') {
+    const a: any = Actor.createActor(ext, { agent, canisterId: cid });
+    const [reg, lst, txs] = await Promise.all([tryCall(a.getRegistry()), tryCall(a.listings()), tryCall(a.transactions())]);
+    if (reg) owners = (reg as any[]).map(([t, acc]) => ({ token: Number(t), account: acc, principal: null }));
+    if (lst) listings = extListings(lst as any[]);
+    const txs2 = txs ?? await tryCall((Actor.createActor(ext2, { agent, canisterId: cid }) as any).transactions());
+    if (txs2) sales = extSales(cid, txs2 as any[]);
+  } else if (iface === 'ICRC7') {
+    const a: any = Actor.createActor(icrc7, { agent, canisterId: cid });
+    const tokens: bigint[] = [];
+    for (let prev: bigint[] = []; ;) {
+      const page: bigint[] | null = await tryCall(a.icrc7_tokens(prev, []));
+      if (!page?.length) break;
+      tokens.push(...page);
+      prev = [page[page.length - 1]];
+    }
+    owners = [];
+    for (let i = 0; i < tokens.length; i += 100) {
+      const chunk = tokens.slice(i, i + 100);
+      owners.push(...icrc7Owners(chunk, (await tryCall(a.icrc7_owner_of(chunk))) ?? []));
+    }
+  } else {
+    await env.DB.prepare('UPDATE collections SET indexed_at=? WHERE id=?').bind(now, cid).run();
+    return { skipped: iface };
+  }
+
+  if (owners) {
+    // Upsert statt Löschen: nftGeek kannte zu vielen Account-IDs den Principal, der bleibt, solange der Besitzer gleich ist.
+    sql.push(...inserts('INSERT INTO owners (cid,token,account,principal,seen)', owners.map(o => [cid, o.token, o.account, o.principal, now]))
+      .map(s => s.replace(/;$/, ` ON CONFLICT (cid,token) DO UPDATE SET principal=CASE WHEN owners.account=excluded.account
+        THEN coalesce(excluded.principal, owners.principal) ELSE excluded.principal END, account=excluded.account, seen=excluded.seen;`)),
+      `DELETE FROM owners WHERE cid='${cid}' AND seen IS NOT ${now};`);
+  }
+  let f: bigint | null = null;
+  if (listings) {
+    f = floor(listings, BigInt(now) * 1_000_000n);
+    sql.push(`DELETE FROM listings WHERE cid='${cid}';`,
+      ...inserts('INSERT INTO listings (cid,token,price,seller,t)', listings.map(l => [cid, l.token, Number(l.price), l.seller, now])));
+    if (f !== null) sql.push(`INSERT OR REPLACE INTO floor_history (cid,t,o,h,l,c) VALUES ('${cid}',${now},${f},${f},${f},${f});`);
+  }
+  sql.push(...inserts('INSERT OR IGNORE INTO sales (cid,token,t,price,buyer,seller,src)', sales.map(s => [cid, s.token, s.t, s.price, s.buyer, s.seller, 'indexer'])));
+  // Kennzahlen aus den eigenen Tabellen, damit Archiv und neue Daten zusammenpassen.
+  sql.push(`UPDATE collections SET indexed_at=${now}
+    ${owners ? `, supply=(SELECT count(*) FROM owners WHERE cid='${cid}'), holders=(SELECT count(DISTINCT account) FROM owners WHERE cid='${cid}')` : ''}
+    ${listings ? `, listed=${listings.length}, floor=${f ?? 'NULL'}, floor_usd=NULL` : ''}
+    , sales=(SELECT count(*) FROM sales WHERE cid='${cid}'), volume=(SELECT sum(price) FROM sales WHERE cid='${cid}'),
+    first_sale=(SELECT min(t) FROM sales WHERE cid='${cid}'), last_sale=(SELECT max(t) FROM sales WHERE cid='${cid}')
+    WHERE id='${cid}';`);
+  // cid ist oben als Principal geprüft, deshalb direkt im SQL.
+  const res = await env.DB.batch(sql.map(s => env.DB.prepare(s)));
+  const newSales = sales.length ? res.filter((_, i) => sql[i].startsWith('INSERT OR IGNORE INTO sales')).reduce((n, r) => n + (r.meta.changes ?? 0), 0) : 0;
+  return { owners: owners?.length ?? null, listings: listings?.length ?? null, floor: f?.toString() ?? null, sales: sales.length, newSales };
+}
+
+const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' } });
+const isPrincipal = (s: string) => { try { Principal.fromText(s); return true; } catch { return false; } };
+
+async function api(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const [, , what, id, sub] = url.pathname.split('/');
+  const db = env.DB;
+  const all = async (s: string, ...b: unknown[]) => (await db.prepare(s).bind(...b).all()).results;
+  const limit = Math.min(Number(url.searchParams.get('limit') ?? 500) || 500, 50_000);
+  const offset = Number(url.searchParams.get('offset') ?? 0) || 0;
+
+  if (req.method === 'POST' && what === 'admin') {
+    if (!env.ADMIN_TOKEN || req.headers.get('authorization') !== `Bearer ${env.ADMIN_TOKEN}`) return json({ error: 'forbidden' }, 403);
+    const cid = url.searchParams.get('cid') ?? '';
+    if (!isPrincipal(cid)) return json({ error: 'cid' }, 400);
+    if (id === 'add') {
+      const iface = url.searchParams.get('interface') ?? 'EXT';
+      if (!['EXT', 'ICRC7'].includes(iface)) return json({ error: 'interface' }, 400);
+      await db.prepare('INSERT OR IGNORE INTO collections (id,name,alias,interface) VALUES (?,?,?,?)').bind(cid, url.searchParams.get('name') ?? cid, cid, iface).run();
+    }
+    const c: any = await db.prepare('SELECT interface FROM collections WHERE id=?').bind(cid).first();
+    if (!c) return json({ error: 'unknown collection' }, 404);
+    return json(await indexCollection(env, cid, c.interface));
+  }
+  if (req.method !== 'GET') return json({ error: 'method' }, 405);
+
+  if (what === 'collections') return json(await all(
+    'SELECT id,name,interface,supply,floor,listed,holders,volume,volume_usd,sales,last_sale,indexed_at FROM collections ORDER BY volume DESC NULLS LAST'));
+  if (what === 'collection' && id) {
+    if (!sub) {
+      const c = await db.prepare('SELECT * FROM collections WHERE id=?').bind(id).first();
+      if (!c) return json({ error: 'not found' }, 404);
+      const primary = await db.prepare('SELECT count(*) n, sum(price) volume FROM primary_sales WHERE cid=?').bind(id).first();
+      return json({ ...c, primary });
+    }
+    if (sub === 'holders') return json(await all(
+      'SELECT account, max(principal) principal, count(*) tokens FROM owners WHERE cid=? GROUP BY account ORDER BY tokens DESC LIMIT ? OFFSET ?', id, limit, offset));
+    if (sub === 'sales') return json(await all('SELECT token,t,price,price_usd,buyer,seller FROM sales WHERE cid=? ORDER BY t DESC LIMIT ? OFFSET ?', id, limit, offset));
+    if (sub === 'listings') return json(await all('SELECT token,price,price_usd,seller FROM listings WHERE cid=? ORDER BY price LIMIT ? OFFSET ?', id, limit, offset));
+    if (sub === 'snapshot') return json(await all('SELECT token,account,principal FROM owners WHERE cid=? ORDER BY token LIMIT ? OFFSET ?', id, limit, offset));
+    if (sub === 'floor') return json((await all('SELECT t,c FROM floor_history WHERE cid=? ORDER BY t', id)).map((r: any) => [r.t, r.c]));
+  }
+  if (what === 'wallet' && id) {
+    // Principal oder Account-ID. Beim Principal auch die Account-ID des Standard-Subaccounts suchen.
+    const acc = isPrincipal(id) ? accountId(id) : id.toLowerCase();
+    const tokens = await all(`SELECT o.cid, o.token, c.name, c.floor FROM owners o JOIN collections c ON c.id=o.cid
+      WHERE o.account IN (?1, ?2) OR o.principal=?1 ORDER BY c.floor DESC NULLS LAST, o.cid, o.token LIMIT 5000`, id, acc);
+    const activity = await all(`SELECT s.cid, c.name, s.token, s.t, s.price, CASE WHEN s.buyer IN (?1,?2) THEN 'kauf' ELSE 'verkauf' END kind
+      FROM sales s JOIN collections c ON c.id=s.cid WHERE s.buyer IN (?1,?2) OR s.seller IN (?1,?2) ORDER BY s.t DESC LIMIT 500`, id, acc);
+    return json({ query: id, account: acc, tokens, activity });
+  }
+  return json({ error: 'not found' }, 404);
+}
+
+export default {
+  fetch: (req: Request, env: Env) => api(req, env).catch(e => json({ error: String(e) }, 500)),
+  // ponytail: feste Charge je Lauf, am längsten nicht indexierte zuerst. Bei vielen Sammlungen BATCH oder Takt anpassen.
+  async scheduled(_: ScheduledController, env: Env) {
+    const { results } = await env.DB.prepare(
+      "SELECT id, interface FROM collections WHERE interface IN ('EXT','ICRC7') ORDER BY indexed_at NULLS FIRST LIMIT ?").bind(Number(env.BATCH) || 3).all<any>();
+    for (const c of results) console.log(c.id, JSON.stringify(await indexCollection(env, c.id, c.interface).catch(e => ({ error: String(e) }))));
+  },
+};
