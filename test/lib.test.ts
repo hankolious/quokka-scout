@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Principal } from '@icp-sdk/core/principal';
-import { accountId, extListings, extSales, floor, icrc7Owners, tokenIdentifier, tokenIndex } from '../src/lib.ts';
+import { accountId, extListings, extSales, floor, icrc7Owners, ownerChanges, tokenIdentifier, tokenIndex } from '../src/lib.ts';
 
 const POKED = 'bzsui-sqaaa-aaaah-qce2a-cai';
 
@@ -43,4 +43,9 @@ test('ICRC-7 Besitzer: fehlende Token fallen raus, Account-ID wird berechnet', (
   const p = Principal.fromText('swzv3-ndtn7-mttwa-3i3x5-7hb2g-tsy63-cjsue-6kfc5-xfoet-xy4fz-7ae');
   const o = icrc7Owners([1n, 2n], [[{ owner: p, subaccount: [] }], []]);
   assert.deepEqual(o, [{ token: 1, account: 'a200e3034e0038ff18614b5d58c2a03ed2b237c4c0a32c566bd30f58aba2763f', principal: p.toText() }]);
+});
+
+test('Besitzerwechsel: nur geänderte Token, neue und verschwundene nicht', () => {
+  const before = new Map([[1, 'a'], [2, 'b'], [3, 'c']]);
+  assert.deepEqual(ownerChanges(before, [{ token: 1, account: 'a' }, { token: 2, account: 'x' }, { token: 4, account: 'y' }]), [{ token: 2, from: 'b', to: 'x' }]);
 });

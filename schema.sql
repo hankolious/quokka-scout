@@ -43,3 +43,15 @@ CREATE TABLE IF NOT EXISTS media (
 CREATE INDEX IF NOT EXISTS sales_time ON sales (t);
 -- Fungible Tokens (ICRC-1-Ledger) aus dem nftGeek-Abzug, für die Salden einer Wallet.
 CREATE TABLE IF NOT EXISTS ledgers (id TEXT PRIMARY KEY, symbol TEXT, name TEXT, decimals INTEGER);
+-- Besitzerwechsel, die der Indexer zwischen zwei Abfragen sieht (Verkauf, Weitergabe, Airdrop). Ab Start des Indexers.
+CREATE TABLE IF NOT EXISTS transfers (
+  cid TEXT NOT NULL, token INTEGER NOT NULL, t INTEGER NOT NULL, from_acc TEXT, to_acc TEXT,
+  PRIMARY KEY (cid, token, t)
+);
+CREATE INDEX IF NOT EXISTS transfers_from ON transfers (from_acc);
+CREATE INDEX IF NOT EXISTS transfers_to ON transfers (to_acc);
+-- Kennzahlen je Indexer-Lauf, für Verlaufs-Charts (Halter, Listings, Verkäufer mit Listing).
+CREATE TABLE IF NOT EXISTS stats_history (
+  cid TEXT NOT NULL, t INTEGER NOT NULL, supply INTEGER, holders INTEGER, listed INTEGER, sellers INTEGER, floor INTEGER,
+  PRIMARY KEY (cid, t)
+);

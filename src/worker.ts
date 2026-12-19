@@ -1,7 +1,7 @@
 // Quokka Scout: API und Indexer in einem Worker. Lesen per GET /api/..., Indexer per Cron oder POST /api/admin/...
 import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
-import { accountId, extListings, extSales, floor, icrc7Owners, inserts, tokenIdentifier } from './lib.ts';
+import { accountId, extListings, extSales, floor, icrc7Owners, inserts, ownerChanges, tokenIdentifier } from './lib.ts';
 
 type Env = { DB: D1Database; IC_HOST: string; BATCH: string; ADMIN_TOKEN?: string };
 
@@ -128,6 +128,10 @@ export async function indexCollection(env: Env, cid: string, iface: string) {
   }
 
   if (owners) {
+    // Besitzerwechsel gegen den letzten Stand. Beim allerersten Lauf einer Sammlung gibt es keinen Vergleich.
+    const before = new Map(((await env.DB.prepare('SELECT token, account FROM owners WHERE cid=?').bind(cid).all<any>()).results).map(r => [r.token, r.account]));
+    if (before.size) sql.push(...inserts('INSERT OR IGNORE INTO transfers (cid,token,t,from_acc,to_acc)',
+      ownerChanges(before, owners).map(c => [cid, c.token, now, c.from, c.to])));
     // Upsert statt Löschen: nftGeek kannte zu vielen Account-IDs den Principal, der bleibt, solange der Besitzer gleich ist.
     sql.push(...inserts('INSERT INTO owners (cid,token,account,principal,seen)', owners.map(o => [cid, o.token, o.account, o.principal, now]))
       .map(s => s.replace(/;$/, ` ON CONFLICT (cid,token) DO UPDATE SET principal=CASE WHEN owners.account=excluded.account
@@ -149,10 +153,13 @@ export async function indexCollection(env: Env, cid: string, iface: string) {
     , sales=(SELECT count(*) FROM sales WHERE cid='${cid}'), volume=(SELECT sum(price) FROM sales WHERE cid='${cid}'),
     first_sale=(SELECT min(t) FROM sales WHERE cid='${cid}'), last_sale=(SELECT max(t) FROM sales WHERE cid='${cid}')
     WHERE id='${cid}';`);
+  sql.push(`INSERT OR REPLACE INTO stats_history (cid,t,supply,holders,listed,sellers,floor) SELECT id, ${now}, supply, holders, listed,
+    ${listings ? new Set(listings.map(l => l.seller)).size : 'NULL'}, floor FROM collections WHERE id='${cid}';`);
   // cid ist oben als Principal geprüft, deshalb direkt im SQL.
   const res = await env.DB.batch(sql.map(s => env.DB.prepare(s)));
   const newSales = sales.length ? res.filter((_, i) => sql[i].startsWith('INSERT OR IGNORE INTO sales')).reduce((n, r) => n + (r.meta.changes ?? 0), 0) : 0;
-  return { owners: owners?.length ?? null, listings: listings?.length ?? null, floor: f?.toString() ?? null, sales: sales.length, newSales };
+  const transfers = res.filter((_, i) => sql[i].startsWith('INSERT OR IGNORE INTO transfers')).reduce((n, r) => n + (r.meta.changes ?? 0), 0);
+  return { owners: owners?.length ?? null, listings: listings?.length ?? null, floor: f?.toString() ?? null, sales: sales.length, newSales, transfers };
 }
 
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' } });
@@ -168,6 +175,7 @@ async function api(req: Request, env: Env): Promise<Response> {
 
   if (req.method === 'POST' && what === 'admin') {
     if (!env.ADMIN_TOKEN || req.headers.get('authorization') !== `Bearer ${env.ADMIN_TOKEN}`) return json({ error: 'forbidden' }, 403);
+    if (id === 'cron') return json(await cron(env));
     const cid = url.searchParams.get('cid') ?? '';
     if (!isPrincipal(cid)) return json({ error: 'cid' }, 400);
     if (id === 'add') {
@@ -278,12 +286,18 @@ async function api(req: Request, env: Env): Promise<Response> {
 
 export default {
   fetch: (req: Request, env: Env) => api(req, env).catch(e => json({ error: String(e) }, 500)),
-  // ponytail: feste Charge je Lauf. Zuerst Sammlungen ganz ohne Besitzerdaten (fehlen im Abzug, sonst fehlen deren NFTs
-  // in jedem Portfolio), dann die am längsten nicht indexierten. Bei vielen Sammlungen BATCH oder Takt anpassen.
-  async scheduled(_: ScheduledController, env: Env) {
-    const { results } = await env.DB.prepare(`SELECT id, interface FROM collections c WHERE interface IN ('EXT','ICRC7')
-      ORDER BY (indexed_at IS NULL AND NOT EXISTS (SELECT 1 FROM owners o WHERE o.cid=c.id)) DESC, indexed_at NULLS FIRST LIMIT ?`)
-      .bind(Number(env.BATCH) || 3).all<any>();
-    for (const c of results) console.log(c.id, JSON.stringify(await indexCollection(env, c.id, c.interface).catch(e => ({ error: String(e) }))));
-  },
+  // ponytail: feste Charge je Lauf, nach Fälligkeit. Zuerst Sammlungen ganz ohne Besitzerdaten, dann aktive (Verkauf in den
+  // letzten 30 Tagen) jede Stunde, ruhende einmal am Tag. Reicht die Charge nicht, BATCH oder Takt erhöhen.
+  scheduled: (_: ScheduledController, env: Env) => cron(env),
 };
+
+async function cron(env: Env) {
+  const now = Date.now();
+  const { results } = await env.DB.prepare(`SELECT id, interface FROM collections c WHERE interface IN ('EXT','ICRC7')
+    AND (indexed_at IS NULL OR indexed_at + CASE WHEN last_sale > ?1 - 30 * 864e5 THEN 36e5 ELSE 864e5 END < ?1)
+    ORDER BY (indexed_at IS NULL AND NOT EXISTS (SELECT 1 FROM owners o WHERE o.cid=c.id)) DESC, indexed_at NULLS FIRST LIMIT ?2`)
+    .bind(now, Number(env.BATCH) || 3).all<any>();
+  const out: Record<string, unknown> = {};
+  for (const c of results) { out[c.id] = await indexCollection(env, c.id, c.interface).catch(e => ({ error: String(e).slice(0, 200) })); console.log(c.id, JSON.stringify(out[c.id])); }
+  return out;
+}

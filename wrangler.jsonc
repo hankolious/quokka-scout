@@ -5,8 +5,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "directory": "public", "run_worker_first": ["/api/*"] },
   // Alle 10 Minuten die am längsten nicht indexierten Sammlungen abfragen.
-  "triggers": { "crons": ["*/10 * * * *"] },
-  "vars": { "IC_HOST": "https://icp-api.io", "BATCH": "3" },
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": { "IC_HOST": "https://icp-api.io", "BATCH": "10" },
   // database_id ist ein Platzhalter für lokal. Vor einem Deploy (nur mit Hanks Freigabe) mit `wrangler d1 create` ersetzen.
   "d1_databases": [{ "binding": "DB", "database_name": "scout", "database_id": "00000000-0000-0000-0000-000000000000" }]
 }

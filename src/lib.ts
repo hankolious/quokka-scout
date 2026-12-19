@@ -77,6 +77,11 @@ export function icrc7Owners(tokens: bigint[], owners: any[]) {
   return out;
 }
 
+// Besitzerwechsel zwischen altem Stand (Token -> Account) und neuer Besitzerliste. Verschwundene Token zählen nicht.
+export function ownerChanges(before: Map<number, string>, owners: { token: number; account: string }[]) {
+  return owners.filter(o => before.has(o.token) && before.get(o.token) !== o.account).map(o => ({ token: o.token, from: before.get(o.token)!, to: o.account }));
+}
+
 // SQL-Literale für Massen-Inserts (Archiv-Import und Indexer).
 const MAX = 90_000; // D1 erlaubt 100 KB je Anweisung
 
