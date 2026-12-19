@@ -61,7 +61,10 @@ const cover = c => c.cover ? `<img loading="lazy" alt="" src="${esc(c.cover)}">`
 
 // --- Formatierung ---
 const icp = e8s => e8s == null ? '–' : (e8s / 1e8).toLocaleString(locale(), { maximumFractionDigits: e8s >= 1e11 ? 0 : 2 });
-const usd = v => v == null ? '–' : '$' + (v / 1e4).toLocaleString(locale(), { maximumFractionDigits: 0 });
+const usd = v => v == null ? '–' : '$' + (v / 1e4).toLocaleString(locale(), { maximumFractionDigits: Math.abs(v) < 1e6 ? 2 : 0 });
+// Aktueller ICP/USD-Kurs (vom Worker, Coinbase/Kraken), einmal beim ersten Seitenaufruf geladen.
+let KURS;
+const dollar = e8s => KURS && e8s != null ? ` <span class="dim">≈ ${usd(Math.round(e8s / 1e8 * KURS * 1e4))}</span>` : '';
 const num = v => v == null ? '–' : Number(v).toLocaleString(locale());
 const datum = ms => ms ? new Date(ms).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : '–';
 const kurz = s => !s ? '–' : s.length > 20 ? s.slice(0, 8) + '…' + s.slice(-6) : s;
@@ -152,7 +155,7 @@ async function sammlung(id, reiter = 'uebersicht') {
     <div class="mono dim">${c.id} · ${esc(c.interface)}</div>
     <div class="dim">${c.indexed_at ? t('Zuletzt abgefragt {0}', datum(c.indexed_at)) : t('Stand nftGeek-Abzug')}</div>${handeln(c.id)}</div></div>
     <div class="zahlen">
-      ${[['Floor', icp(c.floor) + ' ICP'], ['Volumen', icp(c.volume) + ' ICP'], ['Volumen USD (bis Abzug)', usd(c.volume_usd)], ['Verkäufe', num(c.sales)],
+      ${[['Floor', icp(c.floor) + ' ICP' + dollar(c.floor)], ['Volumen', icp(c.volume) + ' ICP'], ['Volumen USD', usd(c.volume_usd)], ['Verkäufe', num(c.sales)],
         ['Halter', num(c.holders)], ['Gelistet', num(c.listed)], ['Stück', num(c.supply)], ['Erstverkäufe', num(c.primary?.n)],
         ['Erster Verkauf', datum(c.first_sale)], ['Letzter Verkauf', datum(c.last_sale)]].map(([k, v]) => `<div class="zahl"><span>${t(k)}</span><b>${v}</b></div>`).join('')}
     </div>
@@ -312,8 +315,8 @@ async function nft(cid, token) {
   const owner = d.owner?.principal ?? d.owner?.account;
   app.innerHTML = `<div class="nft"><div class="gross">${pic(c, Number(token), d, `${c.name} #${nr(c.id, token)}`, true)}</div>
     <div><p><a href="#/c/${c.id}">${esc(c.name)}</a></p><h1>#${nr(c.id, token)}</h1>${handeln(c.id)}
-      ${zahlen([['Besitzer', owner ? wallet(owner) : '–'], ['Gelistet für', d.listing ? icp(d.listing.price) + ' ICP' : t('nicht gelistet')],
-        ['Floor der Sammlung', icp(c.floor) + ' ICP'], ['Letzter Verkauf', d.history[0] ? icp(d.history[0].price) + ' ICP' : '–'], ['Verkäufe', num(d.history.length)]])}
+      ${zahlen([['Besitzer', owner ? wallet(owner) : '–'], ['Gelistet für', d.listing ? icp(d.listing.price) + ' ICP' + dollar(d.listing.price) : t('nicht gelistet')],
+        ['Floor der Sammlung', icp(c.floor) + ' ICP' + dollar(c.floor)], ['Letzter Verkauf', d.history[0] ? icp(d.history[0].price) + ' ICP' : '–'], ['Verkäufe', num(d.history.length)]])}
       ${c.interface === 'EXT' ? `<p class="dim mono">${t('Token-ID {0}', tid(c.id, Number(token)))}</p>` : ''}
       ${d.media ? `<p><a href="${esc(d.media)}" target="_blank" rel="noopener">${t('Original öffnen')}</a></p>` : ''}</div></div>
     <h2>${t('Verkaufshistorie')}</h2><div id="t"></div>`;
@@ -333,9 +336,9 @@ const karte = r => `<a class="karte" href="#/t/${r.cid}/${r.token}">${pic({ id: 
   <div><b>${icp(r.price)} ICP</b> <span class="dim">${usd(r.price_usd)}</span><br>${esc(r.name)} #${nr(r.cid, r.token)}<br><span class="dim">${zeit(r.t)}</span></div></a>`;
 // Live-Feed: ein Ereignis je Zeile, Texte wie bei nftGeek.
 const uhr = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
-const was = r => r.kind === 'sold' ? `<span class="auf">●</span> ${t('Verkauft für {0} ICP', icp(r.price))}`
-  : r.kind === 'listed' ? `<span class="neu">●</span> ${t('Gelistet für {0} ICP', icp(r.price))}`
-  : r.kind === 'down' ? `<span class="ab">↓</span> ${t('Preis runter von {0} auf {1} ICP', icp(r.old), icp(r.price))}`
+const was = r => r.kind === 'sold' ? `<span class="auf">●</span> ${t('Verkauft für {0} ICP', icp(r.price))}${dollar(r.price)}`
+  : r.kind === 'listed' ? `<span class="neu">●</span> ${t('Gelistet für {0} ICP', icp(r.price))}${dollar(r.price)}`
+  : r.kind === 'down' ? `<span class="ab">↓</span> ${t('Preis runter von {0} auf {1} ICP', icp(r.old), icp(r.price))}${dollar(r.price)}`
   : r.kind === 'up' ? `<span class="auf">↑</span> ${t('Preis rauf von {0} auf {1} ICP', icp(r.old), icp(r.price))}`
   : r.kind === 'removed' ? `<span class="dim">✕</span> ${t('Listing zurückgezogen')}`
   : `<span class="${r.price < r.old ? 'ab' : 'auf'}">${r.price < r.old ? '↓' : '↑'}</span> ${t(r.price < r.old ? 'Floor runter! Neuer Floor: {0} ICP' : 'Floor rauf! Neuer Floor: {0} ICP', icp(r.price))} ${prozent(r.price, r.old)}`;
@@ -379,7 +382,7 @@ async function startseite() {
   const [m, daily, feed] = await Promise.all([get('/market?range=' + bereich), get('/daily'), get('/live?limit=10')]);
   const B = { '24h': t('24 Stunden'), '7d': t('7 Tage'), '30d': t('30 Tage'), all: t('Allzeit') };
   app.innerHTML = `<h1>${t('NFT-Markt auf ICP')}</h1>
-    ${zahlen([['Verkäufe gesamt', num(m.totals.sales)], ['Volumen gesamt', icp(m.totals.volume) + ' ICP'], ['Volumen USD (bis Abzug)', usd(m.totals.volume_usd)], ['Sammlungen', num((await sammlungen()).length)]])}
+    ${zahlen([['Verkäufe gesamt', num(m.totals.sales)], ['Volumen gesamt', icp(m.totals.volume) + ' ICP'], ['Volumen USD', usd(m.totals.volume_usd)], ['Sammlungen', num((await sammlungen()).length)]])}
     <h2>${t('Live-Feed')} <a class="klein-link" href="#/feed">${t('alle')}</a></h2><ul class="liste live-raster" id="live">${feed.map(ereignis).join('')}</ul>
     <div class="reiter" role="tablist">${Object.entries(B).map(([k, v]) => `<button role="tab" data-b="${k}" aria-selected="${k === bereich}">${v}</button>`).join('')}</div>
     ${zahlen([['Verkäufe', num(m.period.sales)], ['Volumen', icp(m.period.volume) + ' ICP'], ['Käufer', num(m.period.buyers)], ['Verkäufer', num(m.period.sellers)]])}
@@ -565,6 +568,7 @@ async function route() {
   const aktiv = seite === 'c' ? '#/sammlungen' : seite === 'w' ? '#/portfolio' : seite === 'token' ? '#/tokens' : seite ? '#/' + seite : '#/';
   for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === aktiv ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   app.innerHTML = `<p class="dim">${t('Lade …')}</p>`;
+  KURS ??= (await get('/rate').catch(() => ({}))).usd ?? 0;
   try {
     if (seite === 'c' && id) await sammlung(id, sub);
     else if (seite === 'w' && id) await portfolio(decodeURIComponent(id), sub);

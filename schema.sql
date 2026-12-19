@@ -79,3 +79,5 @@ CREATE TABLE IF NOT EXISTS market_scan (cid TEXT PRIMARY KEY, t INTEGER);
 CREATE TABLE IF NOT EXISTS tg_alerts (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, kind TEXT NOT NULL, cid TEXT, account TEXT, principal TEXT, max INTEGER, lang TEXT, created INTEGER);
 CREATE INDEX IF NOT EXISTS tg_alerts_chat ON tg_alerts (chat);
 CREATE TABLE IF NOT EXISTS tg_cursor (tab TEXT PRIMARY KEY, rid INTEGER NOT NULL);
+-- ICP/USD-Kurs (Coinbase, Ersatz Kraken), alle 5 Minuten vom Cron.
+CREATE TABLE IF NOT EXISTS rates (t INTEGER PRIMARY KEY, usd REAL NOT NULL);

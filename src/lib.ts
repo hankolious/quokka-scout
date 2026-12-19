@@ -156,3 +156,11 @@ export function listingEvents(before: Map<number, number>, after: Listing[], sol
   for (const [token, old] of before) if (!now.has(token) && !sold.has(token)) ev.push({ token, kind: 'removed', price: null, old });
   return ev;
 }
+
+// ICP/USD aus Coinbase ({data:{amount}}) oder Kraken ({result:{ICPUSD:{c:[last]}}}). Unplausibles gibt null.
+export function kursAus(j: any): number | null {
+  const v = Number(j?.data?.amount ?? Object.values(j?.result ?? {})[0]?.['c']?.[0]);
+  return Number.isFinite(v) && v > 0.01 && v < 10_000 ? v : null;
+}
+// e8s und Kurs -> USD in 1/10000 $ wie im Archiv.
+export const usdE4 = (e8s: number, usd: number) => Math.round(e8s / 1e8 * usd * 1e4);

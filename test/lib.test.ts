@@ -123,3 +123,11 @@ test('Telegram: Befehl, Treffer, Nachricht mit DGDG-Link', async () => {
   assert.equal(m, '📉 Floor runter: Motoko Ghosts #4906 jetzt 1,150 ICP (vorher 1,600)\nKaufen auf DGDG: https://dgdg.app/nfts/collections/motokos\nAuf Scout ansehen: https://scout.test/#/t/oeee4-qaaaa-aaaak-qaaeq-cai/4905');
   assert.match(nachricht(h[2].alert, h[2].item, ''), /^👛 p-1 compró Motoko Ghosts #6 por 1 ICP/);
 });
+
+test('kursAus und usdE4', async () => {
+  const { kursAus, usdE4 } = await import('../src/lib.ts');
+  assert.equal(kursAus({ data: { amount: '1.5601', base: 'ICP', currency: 'USD' } }), 1.5601);
+  assert.equal(kursAus({ result: { ICPUSD: { c: ['1.56100', '3.1'] } }, error: [] }), 1.561);
+  assert.equal(kursAus({ errors: [{ id: 'not_found' }] }), null);
+  assert.equal(usdE4(15000000, 1.56), 2340); // 0,15 ICP = 0,234 $
+});

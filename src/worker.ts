@@ -2,7 +2,7 @@
 import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
 import { befehl, beschreibung, nachricht, sprache, tgText, treffer, type Alert, type Item, type Lang } from './telegram.ts';
-import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, listingEvents, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
+import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
 // TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
 type Env = { DB: D1Database; IC_HOST: string; BATCH: string; MARKT?: string; TG_TOKEN?: string; TG_SECRET?: string; TG_API?: string; SCOUT_URL?: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
@@ -333,6 +333,7 @@ export async function indexCollection(env: Env, cid: string, iface: string, nurM
         THEN coalesce(excluded.principal, owners.principal) ELSE excluded.principal END, account=excluded.account, seen=excluded.seen;`)),
       `DELETE FROM owners WHERE cid='${cid}' AND seen IS NOT ${now};`);
   }
+  const usd = (await env.DB.prepare('SELECT usd FROM rates WHERE t > ? ORDER BY t DESC LIMIT 1').bind(now - 36e5).first<any>())?.usd as number | undefined;
   let f: bigint | null = null;
   if (listings) {
     f = floor(listings, BigInt(now) * 1_000_000n);
@@ -346,15 +347,17 @@ export async function indexCollection(env: Env, cid: string, iface: string, nurM
       sql.push(...inserts('INSERT INTO events (cid,token,t,kind,price,old)', ev.map(e => [cid, e.token, now, e.kind, e.price, e.old])));
     }
     sql.push(`DELETE FROM listings WHERE cid='${cid}';`,
-      ...inserts('INSERT INTO listings (cid,token,price,seller,t)', listings.map(l => [cid, l.token, Number(l.price), l.seller, now])));
+      ...inserts('INSERT INTO listings (cid,token,price,price_usd,seller,t)', listings.map(l => [cid, l.token, Number(l.price), usd ? usdE4(Number(l.price), usd) : null, l.seller, now])));
     if (f !== null) sql.push(`INSERT OR REPLACE INTO floor_history (cid,t,o,h,l,c) VALUES ('${cid}',${now},${f},${f},${f},${f});`);
   }
-  sql.push(...inserts('INSERT OR IGNORE INTO sales (cid,token,t,price,buyer,seller,src)', sales.map(s => [cid, s.token, s.t, s.price, s.buyer, s.seller, 'indexer'])));
+  // USD nur für Verkäufe der letzten 24 h, ältere kennt der aktuelle Kurs nicht.
+  sql.push(...inserts('INSERT OR IGNORE INTO sales (cid,token,t,price,price_usd,buyer,seller,src)', sales.map(s => [cid, s.token, s.t, s.price,
+    usd && s.t > now - 864e5 ? usdE4(s.price, usd) : null, s.buyer, s.seller, 'indexer'])));
   // Kennzahlen aus den eigenen Tabellen, damit Archiv und neue Daten zusammenpassen.
   sql.push(`INSERT OR REPLACE INTO market_scan (cid,t) VALUES ('${cid}',${now});`);
   sql.push(`UPDATE collections SET ${nurMarkt ? 'id=id' : `indexed_at=${now}`}
     ${owners ? `, supply=(SELECT count(*) FROM owners WHERE cid='${cid}'), holders=(SELECT count(DISTINCT account) FROM owners WHERE cid='${cid}')` : ''}
-    ${listings ? `, listed=${listings.length}, floor=${f ?? 'NULL'}, floor_usd=NULL` : ''}
+    ${listings ? `, listed=${listings.length}, floor=${f ?? 'NULL'}, floor_usd=${f !== null && usd ? usdE4(Number(f), usd) : 'NULL'}` : ''}
     , sales=(SELECT count(*) FROM sales WHERE cid='${cid}'), volume=(SELECT sum(price) FROM sales WHERE cid='${cid}'),
     first_sale=(SELECT min(t) FROM sales WHERE cid='${cid}'), last_sale=(SELECT max(t) FROM sales WHERE cid='${cid}')
     WHERE id='${cid}';`);
@@ -464,6 +467,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     return json({ now, since, totals, period, top, low, buyers, sellers, collections });
   }
   // Live-Feed wie bei nftGeek: Verkäufe plus Listing-Ereignisse, neueste zuerst.
+  if (what === 'rate') return json(await db.prepare('SELECT t, usd FROM rates ORDER BY t DESC LIMIT 1').first() ?? {});
   if (what === 'live') {
     // Optional nur Merkliste: cids (Sammlungen) und wallets (Principal oder Account-ID), je höchstens 50, geprüft und dann ins SQL.
     const liste = (k: string) => (url.searchParams.get(k) ?? '').split(',').filter(Boolean).slice(0, 50);
@@ -625,6 +629,7 @@ async function cron(env: Env) {
     ORDER BY (indexed_at IS NULL AND NOT EXISTS (SELECT 1 FROM owners o WHERE o.cid=c.id)) DESC, indexed_at NULLS FIRST LIMIT ?2`)
     .bind(now, Number(env.BATCH) || 3).all<any>();
   const out: Record<string, unknown> = {};
+  out.kurs = await kurs(env).catch(e => ({ error: String(e).slice(0, 200) }));
   // Ledger: je Lauf die drei am längsten nicht gelesenen, je bis zu 20.000 Blöcke.
   const led = (await env.DB.prepare(`SELECT m.id FROM ledger_meta m LEFT JOIN ledger_scan s ON s.id=m.id WHERE m.api IN ('get_transactions','query_blocks')
     ORDER BY s.t NULLS FIRST LIMIT 3`).all<any>()).results;
@@ -713,4 +718,16 @@ async function alarme(env: Env) {
   const scout = env.SCOUT_URL ?? '';
   for (const h of hits.slice(0, 200)) await senden(env, h.alert.chat, nachricht(h.alert, h.item, scout));
   return { neu: items.length, gesendet: Math.min(hits.length, 200) };
+}
+
+// ICP/USD höchstens alle 5 Minuten holen. Coinbase zuerst, Kraken als Ersatz.
+async function kurs(env: Env) {
+  const now = Date.now();
+  const last = await env.DB.prepare('SELECT t, usd FROM rates ORDER BY t DESC LIMIT 1').first<any>();
+  if (last && last.t > now - 3e5) return last.usd;
+  for (const u of ['https://api.coinbase.com/v2/prices/ICP-USD/spot', 'https://api.kraken.com/0/public/Ticker?pair=ICPUSD']) {
+    const v = kursAus(await fetch(u).then(r => r.json()).catch(() => null));
+    if (v) { await env.DB.prepare('INSERT OR REPLACE INTO rates (t, usd) VALUES (?, ?)').bind(now, v).run(); return v; }
+  }
+  return null;
 }
