@@ -1,4 +1,5 @@
 // Quokka Scout Frontend: Hash-Routing, Tabellen mit Sortierung und CSV, Bilder direkt aus den Sammlungs-Canistern.
+import { t, lang, setLang, locale, SPRACHEN } from './i18n.js';
 const API = window.SCOUT_API ?? '/api'; // im Asset-Canister später auf die Worker-Adresse setzen
 const app = document.getElementById('app');
 const get = async p => { const r = await fetch(API + p); if (!r.ok) throw new Error(`${r.status} ${p}`); return r.json(); };
@@ -47,17 +48,17 @@ document.addEventListener('error', e => {
 const cover = c => c.cover ? `<img loading="lazy" alt="" src="${esc(c.cover)}">` : pic(c, c.first_token ?? 0);
 
 // --- Formatierung ---
-const icp = e8s => e8s == null ? '–' : (e8s / 1e8).toLocaleString('de-DE', { maximumFractionDigits: e8s >= 1e11 ? 0 : 2 });
-const usd = v => v == null ? '–' : '$' + (v / 1e4).toLocaleString('de-DE', { maximumFractionDigits: 0 });
-const num = v => v == null ? '–' : Number(v).toLocaleString('de-DE');
-const datum = ms => ms ? new Date(ms).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '–';
+const icp = e8s => e8s == null ? '–' : (e8s / 1e8).toLocaleString(locale(), { maximumFractionDigits: e8s >= 1e11 ? 0 : 2 });
+const usd = v => v == null ? '–' : '$' + (v / 1e4).toLocaleString(locale(), { maximumFractionDigits: 0 });
+const num = v => v == null ? '–' : Number(v).toLocaleString(locale());
+const datum = ms => ms ? new Date(ms).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : '–';
 const kurz = s => !s ? '–' : s.length > 20 ? s.slice(0, 8) + '…' + s.slice(-6) : s;
 const wallet = s => s ? `<a class="mono" href="#/w/${esc(s)}" title="${esc(s)}">${esc(kurz(s))}</a>` : '–';
 
 // --- CSV im Browser ---
 function csv(name, cols, rows) {
   const cell = v => { const s = String(v ?? ''); return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const text = [cols.map(c => cell(c.label)).join(','), ...rows.map(r => cols.map(c => cell(c.csv ? c.csv(r) : r[c.key])).join(','))].join('\n');
+  const text = [cols.map(c => cell(t(c.label))).join(','), ...rows.map(r => cols.map(c => cell(c.csv ? c.csv(r) : r[c.key])).join(','))].join('\n');
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: name + '.csv' });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -69,13 +70,13 @@ function tabelle(el, { cols, rows, name, loadAll, filter }) {
     let r = q && filter ? rows.filter(x => filter(x).toLowerCase().includes(q)) : rows;
     if (sort) r = [...r].sort((a, b) => { const x = sort.sort ? sort.sort(a) : a[sort.key], y = sort.sort ? sort.sort(b) : b[sort.key]; return (x ?? -Infinity) > (y ?? -Infinity) ? dir : (x ?? -Infinity) < (y ?? -Infinity) ? -dir : 0; });
     el.querySelector('tbody').innerHTML = r.slice(0, shown).map(x => `<tr>${cols.map(c => `<td class="${c.num ? 'zahl-sp' : ''}">${c.html ? c.html(x) : esc(x[c.key] ?? '–')}</td>`).join('')}</tr>`).join('')
-      || `<tr><td colspan="${cols.length}" class="dim">Keine Einträge</td></tr>`;
+      || `<tr><td colspan="${cols.length}" class="dim">${t('Keine Einträge')}</td></tr>`;
     el.querySelector('.mehr').hidden = r.length <= shown;
-    el.querySelector('.anzahl').textContent = `${num(r.length)} Zeilen`;
+    el.querySelector('.anzahl').textContent = t('{0} Zeilen', num(r.length));
   };
-  el.innerHTML = `<div class="leiste">${filter ? '<input type="search" placeholder="Filtern" aria-label="Tabelle filtern">' : ''}<span class="anzahl dim"></span>
-    <button class="csv">CSV</button></div><div class="tabelle"><table><thead><tr>${cols.map((c, i) => `<th data-i="${i}" class="${c.num ? 'zahl-sp' : ''}" scope="col">${esc(c.label)}</th>`).join('')}</tr></thead><tbody></tbody></table></div>
-    <button class="mehr">Mehr zeigen</button>`;
+  el.innerHTML = `<div class="leiste">${filter ? `<input type="search" placeholder="${t('Filtern')}" aria-label="${t('Filtern')}">` : ''}<span class="anzahl dim"></span>
+    <button class="csv">CSV</button></div><div class="tabelle"><table><thead><tr>${cols.map((c, i) => `<th data-i="${i}" class="${c.num ? 'zahl-sp' : ''}" scope="col">${esc(t(c.label))}</th>`).join('')}</tr></thead><tbody></tbody></table></div>
+    <button class="mehr">${t('Mehr zeigen')}</button>`;
   el.querySelector('thead').onclick = e => { const c = cols[e.target.dataset.i]; if (!c) return; dir = sort === c ? -dir : -1; sort = c; draw(); };
   el.querySelector('.mehr').onclick = () => { shown += 200; draw(); };
   el.querySelector('input')?.addEventListener('input', e => { q = e.target.value.toLowerCase(); shown = 100; draw(); });
@@ -88,19 +89,19 @@ function chart(el, pts) {
   const tage = { '30 T': 30, '1 J': 365, 'Alles': 1e9 };
   const draw = d => {
     const ab = Date.now() - d * 864e5, p = pts.filter(x => x[0] >= ab && x[1] > 0);
-    el.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', tage[b.textContent] === d));
+    el.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', tage[b.dataset.k] === d));
     const svg = el.querySelector('svg');
-    if (p.length < 2) { svg.innerHTML = ''; el.querySelector('.achse').textContent = 'Zu wenig Daten in diesem Zeitraum'; return; }
+    if (p.length < 2) { svg.innerHTML = ''; el.querySelector('.achse').textContent = t('Zu wenig Daten in diesem Zeitraum'); return; }
     const step = Math.ceil(p.length / 600), s = p.filter((_, i) => i % step === 0 || i === p.length - 1);
     const t0 = s[0][0], t1 = s.at(-1)[0], ys = s.map(x => x[1]), lo = Math.min(...ys), hi = Math.max(...ys);
     const X = t => ((t - t0) / (t1 - t0 || 1)) * 1000, Y = v => 190 - ((v - lo) / (hi - lo || 1)) * 170;
     const line = s.map((x, i) => `${i ? 'L' : 'M'}${X(x[0]).toFixed(1)},${Y(x[1]).toFixed(1)}`).join('');
     svg.innerHTML = `<path class="flaeche" d="${line}L1000,200L0,200Z"/><path class="linie" d="${line}"/>`;
-    el.querySelector('.achse').textContent = `${icp(lo)} bis ${icp(hi)} ICP · ${new Date(t0).toLocaleDateString('de-DE')} bis ${new Date(t1).toLocaleDateString('de-DE')}`;
+    el.querySelector('.achse').textContent = t('{0} bis {1} ICP · {2} bis {3}', icp(lo), icp(hi), new Date(t0).toLocaleDateString(locale()), new Date(t1).toLocaleDateString(locale()));
   };
-  el.innerHTML = `<div class="leiste">${Object.keys(tage).map(k => `<button>${k}</button>`).join('')}</div>
-    <div class="achse dim"></div><svg class="chart" viewBox="0 0 1000 200" preserveAspectRatio="none" role="img" aria-label="Floor-Verlauf"></svg>`;
-  el.querySelectorAll('button').forEach(b => b.onclick = () => draw(tage[b.textContent]));
+  el.innerHTML = `<div class="leiste">${Object.keys(tage).map(k => `<button data-k="${k}">${t(k)}</button>`).join('')}</div>
+    <div class="achse dim"></div><svg class="chart" viewBox="0 0 1000 200" preserveAspectRatio="none" role="img" aria-label="${t('Floor-Verlauf')}"></svg>`;
+  el.querySelectorAll('button').forEach(b => b.onclick = () => draw(tage[b.dataset.k]));
   draw(365);
 }
 
@@ -110,8 +111,8 @@ const sammlungen = async () => (liste ??= await get('/collections'));
 
 async function sammlungsliste() {
   const rows = await sammlungen();
-  document.title = 'Sammlungen | Quokka Scout';
-  app.innerHTML = `<h1>NFT-Sammlungen auf ICP</h1><p class="dim">${num(rows.length)} Sammlungen. Preise in ICP, Floor ist das billigste aktive Listing.</p><div id="t"></div>`;
+  document.title = t('Sammlungen') + ' | Quokka Scout';
+  app.innerHTML = `<h1>${t('NFT-Sammlungen auf ICP')}</h1><p class="dim">${t('{0} Sammlungen. Preise in ICP, Floor ist das billigste aktive Listing.', num(rows.length))}</p><div id="t"></div>`;
   tabelle(app.querySelector('#t'), {
     rows, name: 'sammlungen', filter: r => r.name + ' ' + r.id,
     cols: [
@@ -134,23 +135,23 @@ async function sammlung(id, reiter = 'halter') {
   document.title = c.name + ' | Quokka Scout';
   app.innerHTML = `<div class="kopf">${cover(c)}<div><h1>${esc(c.name)}</h1>
     <div class="mono dim">${c.id} · ${esc(c.interface)}</div>
-    <div class="dim">${c.indexed_at ? 'Zuletzt abgefragt ' + datum(c.indexed_at) : 'Stand nftGeek-Abzug'}</div></div></div>
+    <div class="dim">${c.indexed_at ? t('Zuletzt abgefragt {0}', datum(c.indexed_at)) : t('Stand nftGeek-Abzug')}</div></div></div>
     <div class="zahlen">
       ${[['Floor', icp(c.floor) + ' ICP'], ['Volumen', icp(c.volume) + ' ICP'], ['Volumen USD (bis Abzug)', usd(c.volume_usd)], ['Verkäufe', num(c.sales)],
         ['Halter', num(c.holders)], ['Gelistet', num(c.listed)], ['Stück', num(c.supply)], ['Erstverkäufe', num(c.primary?.n)],
-        ['Erster Verkauf', datum(c.first_sale)], ['Letzter Verkauf', datum(c.last_sale)]].map(([k, v]) => `<div class="zahl"><span>${k}</span><b>${v}</b></div>`).join('')}
+        ['Erster Verkauf', datum(c.first_sale)], ['Letzter Verkauf', datum(c.last_sale)]].map(([k, v]) => `<div class="zahl"><span>${t(k)}</span><b>${v}</b></div>`).join('')}
     </div>
-    <h2>Floor-Verlauf</h2><div id="chart"></div>
-    <div class="reiter" role="tablist">${['halter', 'verkaeufe', 'listings', 'snapshot'].map(r => `<button role="tab" aria-selected="${r === reiter}" data-r="${r}">${{ halter: 'Halter', verkaeufe: 'Verkäufe', listings: 'Listings', snapshot: 'Halter-Snapshot' }[r]}</button>`).join('')}</div>
+    <h2>${t('Floor-Verlauf')}</h2><div id="chart"></div>
+    <div class="reiter" role="tablist">${['halter', 'verkaeufe', 'listings', 'snapshot'].map(r => `<button role="tab" aria-selected="${r === reiter}" data-r="${r}">${t({ halter: 'Halter', verkaeufe: 'Verkäufe', listings: 'Listings', snapshot: 'Halter-Snapshot' }[r])}</button>`).join('')}</div>
     <div id="t"></div>`;
   app.querySelector('.reiter').onclick = e => { const r = e.target.dataset.r; if (r) location.hash = `#/c/${id}/${r}`; };
   get(`/collection/${id}/floor`).then(p => chart(app.querySelector('#chart'), p));
-  const t = app.querySelector('#t');
+  const tb = app.querySelector('#t');
   const alles = sub => () => get(`/collection/${id}/${sub}?limit=50000`);
   const token = r => `<a class="name" href="#/t/${c.id}/${r.token}">${pic(c, r.token, r)}#${r.token}</a>`;
   if (reiter === 'halter') {
     const rows = await get(`/collection/${id}/holders?limit=50000`);
-    tabelle(t, { rows, name: `${c.alias ?? id}-halter`, filter: r => r.account + ' ' + (r.principal ?? ''), cols: [
+    tabelle(tb, { rows, name: `${c.alias ?? id}-halter`, filter: r => r.account + ' ' + (r.principal ?? ''), cols: [
       { label: 'Account-ID', key: 'account', html: r => wallet(r.account) },
       { label: 'Principal', key: 'principal', html: r => wallet(r.principal) },
       { label: 'Token', key: 'tokens', num: 1 },
@@ -158,7 +159,7 @@ async function sammlung(id, reiter = 'halter') {
     ] });
   } else if (reiter === 'verkaeufe') {
     const rows = await get(`/collection/${id}/sales?limit=2000`);
-    tabelle(t, { rows, name: `${c.alias ?? id}-verkaeufe`, loadAll: alles('sales'), filter: r => `${r.token} ${r.buyer} ${r.seller}`, cols: [
+    tabelle(tb, { rows, name: `${c.alias ?? id}-verkaeufe`, loadAll: alles('sales'), filter: r => `${r.token} ${r.buyer} ${r.seller}`, cols: [
       { label: 'Token', key: 'token', html: token },
       { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
       { label: 'Preis USD', key: 'price_usd', num: 1, html: r => usd(r.price_usd), csv: r => r.price_usd == null ? '' : r.price_usd / 1e4 },
@@ -168,15 +169,15 @@ async function sammlung(id, reiter = 'halter') {
     ] });
   } else if (reiter === 'listings') {
     const rows = await get(`/collection/${id}/listings?limit=50000`);
-    tabelle(t, { rows, name: `${c.alias ?? id}-listings`, filter: r => `${r.token} ${r.seller}`, cols: [
+    tabelle(tb, { rows, name: `${c.alias ?? id}-listings`, filter: r => `${r.token} ${r.seller}`, cols: [
       { label: 'Token', key: 'token', html: token },
       { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
       { label: 'Verkäufer', key: 'seller', html: r => wallet(r.seller) },
     ] });
   } else {
     const rows = await get(`/collection/${id}/snapshot?limit=50000`);
-    t.insertAdjacentHTML('beforebegin', `<p class="dim">Besitzer jedes Tokens, Stand ${datum(c.indexed_at) === '–' ? 'nftGeek-Abzug 19.12.2026' : datum(c.indexed_at)}.</p>`);
-    tabelle(t, { rows, name: `${c.alias ?? id}-snapshot-${new Date().toISOString().slice(0, 10)}`, filter: r => `${r.token} ${r.account} ${r.principal ?? ''}`, cols: [
+    tb.insertAdjacentHTML('beforebegin', `<p class="dim">${t('Besitzer jedes Tokens, Stand {0}.', datum(c.indexed_at) === '–' ? t('nftGeek-Abzug 19.12.2026') : datum(c.indexed_at))}</p>`);
+    tabelle(tb, { rows, name: `${c.alias ?? id}-snapshot-${new Date().toISOString().slice(0, 10)}`, filter: r => `${r.token} ${r.account} ${r.principal ?? ''}`, cols: [
       { label: 'Token', key: 'token', html: token },
       { label: 'Account-ID', key: 'account', html: r => wallet(r.account) },
       { label: 'Principal', key: 'principal', html: r => wallet(r.principal) },
@@ -190,13 +191,13 @@ async function portfolio(id, reiter = 'nfts') {
   const gruppen = [...w.tokens.reduce((m, t) => m.set(t.cid, [...(m.get(t.cid) ?? []), t]), new Map()).values()];
   const gv = (w.sold.volume ?? 0) + wert - (w.bought.volume ?? 0);
   document.title = 'Wallet ' + kurz(id) + ' | Quokka Scout';
-  const R = { nfts: `NFTs (${num(w.tokens.length)})`, aktivitaet: `Käufe und Verkäufe (${num(w.activity.length)})`, listings: `Gelistet (${num(w.listed.length)})`, tokens: 'Tokens' };
+  const R = { nfts: `NFTs (${num(w.tokens.length)})`, aktivitaet: t('Käufe und Verkäufe ({0})', num(w.activity.length)), listings: t('Gelistet ({0})', num(w.listed.length)), tokens: 'Tokens' };
   app.innerHTML = `<div class="kopf"><div><h1>Wallet</h1>
       ${w.principal ? `<div class="mono dim">Principal ${esc(w.principal)}</div>` : ''}<div class="mono dim">Account-ID ${esc(w.account)}</div></div></div>
     ${zahlen([['NFTs', num(w.tokens.length)], ['Sammlungen', num(gruppen.length)], ['Wert nach Floor', icp(wert) + ' ICP'],
       ['Gekauft', `${num(w.bought.n)} · ${icp(w.bought.volume)} ICP`], ['Verkauft', `${num(w.sold.n)} · ${icp(w.sold.volume)} ICP`],
       ['Gewinn/Verlust', `<span class="${gv >= 0 ? 'auf' : 'ab'}">${gv >= 0 ? '+' : ''}${icp(gv)} ICP</span>`]])}
-    <p class="dim klein">Gewinn/Verlust = Verkäufe + heutiger Floor-Wert − Käufe, nur Zweitmarkt.</p>
+    <p class="dim klein">${t('Gewinn/Verlust = Verkäufe + heutiger Floor-Wert − Käufe, nur Zweitmarkt.')}</p>
     <div class="reiter" role="tablist">${Object.entries(R).map(([k, v]) => `<button role="tab" data-r="${k}" aria-selected="${k === reiter}">${v}</button>`).join('')}</div>
     <div id="inhalt"></div>`;
   app.querySelector('.reiter').onclick = e => { const r = e.target.dataset.r; if (r) location.hash = `#/w/${encodeURIComponent(id)}/${r}`; };
@@ -205,13 +206,13 @@ async function portfolio(id, reiter = 'nfts') {
     // Nach Sammlung gruppiert, teuerste Sammlung (Floor mal Anzahl) zuerst.
     gruppen.sort((a, b) => (b[0].floor ?? 0) * b.length - (a[0].floor ?? 0) * a.length);
     el.innerHTML = `<div class="leiste"><button id="pcsv">CSV</button></div>` + (gruppen.map(g => { const c = { id: g[0].cid, interface: g[0].interface };
-      return `<section class="gruppe"><h2><a href="#/c/${c.id}">${esc(g[0].name)}</a> <span class="dim">${num(g.length)} Stück · Floor ${icp(g[0].floor)} · ${icp((g[0].floor ?? 0) * g.length)} ICP</span></h2>
+      return `<section class="gruppe"><h2><a href="#/c/${c.id}">${esc(g[0].name)}</a> <span class="dim">${t('{0} Stück · Floor {1} · {2} ICP', num(g.length), icp(g[0].floor), icp((g[0].floor ?? 0) * g.length))}</span></h2>
         <div class="raster">${g.slice(0, 60).map(t => `<a class="karte" href="#/t/${t.cid}/${t.token}">${pic(c, t.token, t, `${t.name} #${t.token}`)}<div>#${t.token}</div></a>`).join('')}</div>
-        ${g.length > 60 ? `<p class="dim">${num(g.length - 60)} weitere im CSV und auf der <a href="#/c/${c.id}/snapshot">Sammlungsseite</a>.</p>` : ''}</section>`; }).join('') || '<p class="dim">Keine NFTs gefunden.</p>');
+        ${g.length > 60 ? `<p class="dim">${t('{0} weitere im CSV und auf der {1}.', num(g.length - 60), `<a href="#/c/${c.id}/snapshot">${t('Sammlungsseite')}</a>`)}</p>` : ''}</section>`; }).join('') || `<p class="dim">${t('Keine NFTs gefunden.')}</p>`);
     el.querySelector('#pcsv').onclick = () => csv('portfolio-' + kurz(id), [{ label: 'Sammlung', key: 'name' }, { label: 'Canister', key: 'cid' }, { label: 'Token', key: 'token' }, { label: 'Floor ICP', key: 'floor', csv: r => r.floor == null ? '' : r.floor / 1e8 }], w.tokens);
   } else if (reiter === 'aktivitaet') {
     tabelle(el, { rows: w.activity, name: 'aktivitaet-' + kurz(id), filter: r => r.name, cols: [
-      { label: 'Art', key: 'kind', html: r => `<span class="${r.kind === 'Kauf' ? 'ab' : 'auf'}">${r.kind}</span>` },
+      { label: 'Art', key: 'kind', html: r => `<span class="${r.kind === 'Kauf' ? 'ab' : 'auf'}">${t(r.kind)}</span>` },
       { label: 'NFT', key: 'name', html: r => `<a class="name" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}${esc(r.name)} #${r.token}</a>` },
       { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
       { label: 'Zeit', key: 't', html: r => datum(r.t), csv: r => new Date(r.t).toISOString() },
@@ -224,11 +225,11 @@ async function portfolio(id, reiter = 'nfts') {
       { label: 'Floor', key: 'floor', num: 1, html: r => icp(r.floor), csv: r => r.floor == null ? '' : r.floor / 1e8 },
     ] });
   } else {
-    el.innerHTML = '<p class="dim">Frage die Token-Ledger ab, das dauert einige Sekunden …</p>';
-    const t = await get(`/wallet/${encodeURIComponent(id)}/tokens`);
-    const menge = r => (Number(BigInt(r.balance)) / 10 ** r.decimals).toLocaleString('de-DE', { maximumFractionDigits: 4 });
-    el.innerHTML = `${w.principal ? '' : '<p class="dim">Mit einer Account-ID lässt sich nur der ICP-Saldo abfragen. Für alle Tokens den Principal eingeben.</p>'}<div id="tt"></div>`;
-    tabelle(el.querySelector('#tt'), { rows: t, name: 'tokens-' + kurz(id), cols: [
+    el.innerHTML = `<p class="dim">${t('Frage die Token-Ledger ab, das dauert einige Sekunden …')}</p>`;
+    const tk = await get(`/wallet/${encodeURIComponent(id)}/tokens`);
+    const menge = r => (Number(BigInt(r.balance)) / 10 ** r.decimals).toLocaleString(locale(), { maximumFractionDigits: 4 });
+    el.innerHTML = `${w.principal ? '' : `<p class="dim">${t('Mit einer Account-ID lässt sich nur der ICP-Saldo abfragen. Für alle Tokens den Principal eingeben.')}</p>`}<div id="tt"></div>`;
+    tabelle(el.querySelector('#tt'), { rows: tk, name: 'tokens-' + kurz(id), cols: [
       { label: 'Token', key: 'symbol', html: r => `<b>${esc(r.symbol)}</b> <span class="dim">${esc(r.name)}</span>` },
       { label: 'Menge', key: 'balance', num: 1, sort: r => Number(BigInt(r.balance)) / 10 ** r.decimals, html: menge, csv: menge },
       { label: 'Ledger', key: 'id', html: r => `<span class="mono dim">${r.id}</span>` },
@@ -242,11 +243,11 @@ async function nft(cid, token) {
   const owner = d.owner?.principal ?? d.owner?.account;
   app.innerHTML = `<div class="nft"><div class="gross">${pic(c, Number(token), d, `${c.name} #${token}`, true)}</div>
     <div><p><a href="#/c/${c.id}">${esc(c.name)}</a></p><h1>#${token}</h1>
-      ${zahlen([['Besitzer', owner ? wallet(owner) : '–'], ['Gelistet für', d.listing ? icp(d.listing.price) + ' ICP' : 'nicht gelistet'],
+      ${zahlen([['Besitzer', owner ? wallet(owner) : '–'], ['Gelistet für', d.listing ? icp(d.listing.price) + ' ICP' : t('nicht gelistet')],
         ['Floor der Sammlung', icp(c.floor) + ' ICP'], ['Letzter Verkauf', d.history[0] ? icp(d.history[0].price) + ' ICP' : '–'], ['Verkäufe', num(d.history.length)]])}
-      ${c.interface === 'EXT' ? `<p class="dim mono">Token-ID ${tid(c.id, Number(token))}</p>` : ''}
-      ${d.media ? `<p><a href="${esc(d.media)}" target="_blank" rel="noopener">Original öffnen</a></p>` : ''}</div></div>
-    <h2>Verkaufshistorie</h2><div id="t"></div>`;
+      ${c.interface === 'EXT' ? `<p class="dim mono">${t('Token-ID {0}', tid(c.id, Number(token)))}</p>` : ''}
+      ${d.media ? `<p><a href="${esc(d.media)}" target="_blank" rel="noopener">${t('Original öffnen')}</a></p>` : ''}</div></div>
+    <h2>${t('Verkaufshistorie')}</h2><div id="t"></div>`;
   tabelle(app.querySelector('#t'), { rows: d.history, name: `${c.name}-${token}-verkaeufe`, cols: [
     { label: 'Zeit', key: 't', html: r => datum(r.t), csv: r => new Date(r.t).toISOString() },
     { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
@@ -257,45 +258,45 @@ async function nft(cid, token) {
 }
 
 // --- Markt-Dashboard ---
-const zeit = ms => { const s = (Date.now() - ms) / 1000; return s < 3600 ? `vor ${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `vor ${Math.round(s / 3600)} h` : s < 86400 * 30 ? `vor ${Math.round(s / 86400)} T` : datum(ms); };
-const zahlen = list => `<div class="zahlen">${list.map(([k, v]) => `<div class="zahl"><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
+const zeit = ms => { const s = (Date.now() - ms) / 1000; return s < 3600 ? t('vor {0} min', Math.max(1, Math.round(s / 60))) : s < 86400 ? t('vor {0} h', Math.round(s / 3600)) : s < 86400 * 30 ? t('vor {0} T', Math.round(s / 86400)) : datum(ms); };
+const zahlen = list => `<div class="zahlen">${list.map(([k, v]) => `<div class="zahl"><span>${t(k)}</span><b>${v}</b></div>`).join('')}</div>`;
 const karte = r => `<a class="karte" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r, `${r.name} #${r.token}`)}
   <div><b>${icp(r.price)} ICP</b> <span class="dim">${usd(r.price_usd)}</span><br>${esc(r.name)} #${r.token}<br><span class="dim">${zeit(r.t)}</span></div></a>`;
 const zeile = r => `<li><a href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}</a>
   <div><a href="#/c/${r.cid}">${esc(r.name)}</a> #${r.token}<br><span class="dim">${zeit(r.t)} · ${wallet(r.buyer)}</span></div><b>${icp(r.price)} ICP</b></li>`;
-const prozent = (a, b) => !b ? (a ? '<span class="neu">neu</span>' : '–') : `<span class="${a >= b ? 'auf' : 'ab'}">${a >= b ? '+' : ''}${Math.round(100 * (a - b) / b)} %</span>`;
+const prozent = (a, b) => !b ? (a ? `<span class="neu">${t('neu')}</span>` : '–') : `<span class="${a >= b ? 'auf' : 'ab'}">${a >= b ? '+' : ''}${Math.round(100 * (a - b) / b)} %</span>`;
 
 function balken(el, pts, i, label, fmt) {
   const max = Math.max(...pts.map(p => p[i]), 1), w = 1000 / Math.max(pts.length, 1);
-  el.innerHTML = `<div class="achse dim">${label}, höchster Tag ${fmt(max)}</div>
-    <svg class="chart klein" viewBox="0 0 1000 160" preserveAspectRatio="none" role="img" aria-label="${label}">${pts.map((p, k) =>
-      `<rect x="${(k * w).toFixed(1)}" width="${Math.max(w - 0.5, 0.5).toFixed(1)}" y="${(160 - 150 * p[i] / max).toFixed(1)}" height="${(150 * p[i] / max).toFixed(1)}"><title>${new Date(p[0]).toLocaleDateString('de-DE')}: ${fmt(p[i])}</title></rect>`).join('')}</svg>`;
+  el.innerHTML = `<div class="achse dim">${t('{0}, höchster Tag {1}', t(label), fmt(max))}</div>
+    <svg class="chart klein" viewBox="0 0 1000 160" preserveAspectRatio="none" role="img" aria-label="${t(label)}">${pts.map((p, k) =>
+      `<rect x="${(k * w).toFixed(1)}" width="${Math.max(w - 0.5, 0.5).toFixed(1)}" y="${(160 - 150 * p[i] / max).toFixed(1)}" height="${(150 * p[i] / max).toFixed(1)}"><title>${new Date(p[0]).toLocaleDateString(locale())}: ${fmt(p[i])}</title></rect>`).join('')}</svg>`;
 }
 
 let bereich = '24h';
 async function startseite() {
-  document.title = 'Markt | Quokka Scout';
+  document.title = t('Markt') + ' | Quokka Scout';
   const [m, daily, feed] = await Promise.all([get('/market?range=' + bereich), get('/daily'), get('/feed?limit=12')]);
-  const B = { '24h': '24 Stunden', '7d': '7 Tage', '30d': '30 Tage', all: 'Allzeit' };
-  app.innerHTML = `<h1>NFT-Markt auf ICP</h1>
+  const B = { '24h': t('24 Stunden'), '7d': t('7 Tage'), '30d': t('30 Tage'), all: t('Allzeit') };
+  app.innerHTML = `<h1>${t('NFT-Markt auf ICP')}</h1>
     ${zahlen([['Verkäufe gesamt', num(m.totals.sales)], ['Volumen gesamt', icp(m.totals.volume) + ' ICP'], ['Volumen USD (bis Abzug)', usd(m.totals.volume_usd)], ['Sammlungen', num((await sammlungen()).length)]])}
     <div class="reiter" role="tablist">${Object.entries(B).map(([k, v]) => `<button role="tab" data-b="${k}" aria-selected="${k === bereich}">${v}</button>`).join('')}</div>
     ${zahlen([['Verkäufe', num(m.period.sales)], ['Volumen', icp(m.period.volume) + ' ICP'], ['Käufer', num(m.period.buyers)], ['Verkäufer', num(m.period.sellers)]])}
-    <h2>Teuerste Verkäufe · ${B[bereich]}</h2>
-    <div class="raster">${m.top.map(karte).join('') || '<p class="dim">Keine Verkäufe in diesem Zeitraum.</p>'}</div>
+    <h2>${t('Teuerste Verkäufe')} · ${B[bereich]}</h2>
+    <div class="raster">${m.top.map(karte).join('') || `<p class="dim">${t('Keine Verkäufe in diesem Zeitraum.')}</p>`}</div>
     <div class="zwei">
-      <section><h2>Sammlungen · ${B[bereich]}</h2><div id="trend"></div></section>
-      <section><h2>Letzte Verkäufe <a class="klein-link" href="#/feed">alle</a></h2><ul class="liste">${feed.map(zeile).join('')}</ul></section>
+      <section><h2>${t('Sammlungen')} · ${B[bereich]}</h2><div id="trend"></div></section>
+      <section><h2>${t('Letzte Verkäufe')} <a class="klein-link" href="#/feed">${t('alle')}</a></h2><ul class="liste">${feed.map(zeile).join('')}</ul></section>
     </div>
     <div class="zwei">
-      <section><h2>Top-Käufer</h2><ol class="rang">${m.buyers.map(b => `<li>${wallet(b.who)}<span class="dim">${num(b.n)} Käufe</span><b>${icp(b.volume)} ICP</b></li>`).join('') || '<li class="dim">–</li>'}</ol></section>
-      <section><h2>Top-Verkäufer</h2><ol class="rang">${m.sellers.map(b => `<li>${wallet(b.who)}<span class="dim">${num(b.n)} Verkäufe</span><b>${icp(b.volume)} ICP</b></li>`).join('') || '<li class="dim">–</li>'}</ol></section>
+      <section><h2>${t('Top-Käufer')}</h2><ol class="rang">${m.buyers.map(b => `<li>${wallet(b.who)}<span class="dim">${t('{0} Käufe', num(b.n))}</span><b>${icp(b.volume)} ICP</b></li>`).join('') || '<li class="dim">–</li>'}</ol></section>
+      <section><h2>${t('Top-Verkäufer')}</h2><ol class="rang">${m.sellers.map(b => `<li>${wallet(b.who)}<span class="dim">${t('{0} Verkäufe', num(b.n))}</span><b>${icp(b.volume)} ICP</b></li>`).join('') || '<li class="dim">–</li>'}</ol></section>
     </div>
-    <h2>Günstigste Verkäufe · ${B[bereich]}</h2>
+    <h2>${t('Günstigste Verkäufe')} · ${B[bereich]}</h2>
     <div class="raster">${m.low.map(karte).join('') || '<p class="dim">–</p>'}</div>
-    <h2>Verlauf, letzte 2 Jahre</h2>
+    <h2>${t('Verlauf, letzte 2 Jahre')}</h2>
     <div class="zwei"><div id="b1"></div><div id="b2"></div></div>
-    <p><a class="knopf" href="#/sammlungen">Alle ${num((await sammlungen()).length)} Sammlungen</a></p>`;
+    <p><a class="knopf" href="#/sammlungen">${t('Alle {0} Sammlungen', num((await sammlungen()).length))}</a></p>`;
   app.querySelector('.reiter').onclick = e => { if (e.target.dataset.b) { bereich = e.target.dataset.b; route(); } };
   tabelle(app.querySelector('#trend'), { rows: m.collections, name: 'sammlungen-' + bereich, cols: [
     { label: 'Sammlung', key: 'name', html: r => `<a class="name" href="#/c/${r.id}">${cover(r)}${esc(r.name)}</a>` },
@@ -311,7 +312,7 @@ async function startseite() {
 async function feedseite() {
   document.title = 'Feed | Quokka Scout';
   const rows = await get('/feed?limit=1000');
-  app.innerHTML = `<h1>Letzte Verkäufe</h1><p class="dim">Die letzten ${num(rows.length)} Verkäufe über alle Sammlungen.</p><div id="t"></div>`;
+  app.innerHTML = `<h1>${t('Letzte Verkäufe')}</h1><p class="dim">${t('Die letzten {0} Verkäufe über alle Sammlungen.', num(rows.length))}</p><div id="t"></div>`;
   tabelle(app.querySelector('#t'), { rows, name: 'feed', filter: r => `${r.name} ${r.buyer} ${r.seller}`, cols: [
     { label: 'NFT', key: 'name', html: r => `<a class="name" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}${esc(r.name)} #${r.token}</a>` },
     { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
@@ -325,7 +326,7 @@ async function route() {
   const [, seite, id, sub] = location.hash.split('/');
   const aktiv = seite === 'feed' ? '#/feed' : seite === 'sammlungen' || seite === 'c' ? '#/sammlungen' : !seite ? '#/' : '';
   for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === aktiv ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
-  app.innerHTML = '<p class="dim">Lade …</p>';
+  app.innerHTML = `<p class="dim">${t('Lade …')}</p>`;
   try {
     if (seite === 'c' && id) await sammlung(id, sub);
     else if (seite === 'w' && id) await portfolio(decodeURIComponent(id), sub);
@@ -333,7 +334,7 @@ async function route() {
     else if (seite === 'sammlungen') await sammlungsliste();
     else if (seite === 'feed') await feedseite();
     else await startseite();
-  } catch (e) { app.innerHTML = `<div class="fehler">Konnte nicht laden: ${esc(e.message)}</div>`; }
+  } catch (e) { app.innerHTML = `<div class="fehler">${t('Konnte nicht laden: {0}', esc(e.message))}</div>`; }
   window.scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
@@ -352,3 +353,13 @@ document.getElementById('suche').onsubmit = async e => {
 // Hell/Dunkel wie im Launchpad: Standard dunkel, Wahl bleibt in localStorage.
 const thema = t => { document.documentElement.dataset.theme = t; localStorage.setItem('thema', t); };
 document.getElementById('thema').onclick = () => thema(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+
+// Sprache DE/EN/ES: Knopf schaltet weiter, Wahl bleibt in localStorage. Feste Texte im HTML tragen data-t.
+const statisch = () => {
+  for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
+  for (const el of document.querySelectorAll('[data-t-ph]')) el.placeholder = el.ariaLabel = t(el.dataset.tPh);
+  for (const el of document.querySelectorAll('[data-t-title]')) el.title = el.ariaLabel = t(el.dataset.tTitle);
+  document.getElementById('sprache').textContent = lang.toUpperCase();
+};
+document.getElementById('sprache').onclick = () => { setLang(SPRACHEN[(SPRACHEN.indexOf(lang) + 1) % SPRACHEN.length]); statisch(); route(); };
+setLang(lang); statisch();
