@@ -1,10 +1,11 @@
 // Quokka Scout: API und Indexer in einem Worker. Lesen per GET /api/..., Indexer per Cron oder POST /api/admin/...
 import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
+import { befehl, beschreibung, nachricht, sprache, tgText, treffer, type Alert, type Item, type Lang } from './telegram.ts';
 import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, listingEvents, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
 // TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
-type Env = { DB: D1Database; IC_HOST: string; BATCH: string; MARKT?: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
+type Env = { DB: D1Database; IC_HOST: string; BATCH: string; MARKT?: string; TG_TOKEN?: string; TG_SECRET?: string; TG_API?: string; SCOUT_URL?: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
 
 const ext = ({ IDL }: any) => {
   const Listing = IDL.Record({ locked: IDL.Opt(IDL.Int), seller: IDL.Principal, price: IDL.Nat64 });
@@ -377,10 +378,21 @@ async function api(req: Request, env: Env): Promise<Response> {
   const limit = Math.min(Number(url.searchParams.get('limit') ?? 500) || 500, 50_000);
   const offset = Number(url.searchParams.get('offset') ?? 0) || 0;
 
+  if (req.method === 'POST' && what === 'telegram') {
+    if (!env.TG_TOKEN || !env.TG_SECRET || req.headers.get('x-telegram-bot-api-secret-token') !== env.TG_SECRET) return json({ error: 'forbidden' }, 403);
+    await tgUpdate(env, await req.json());
+    return json({ ok: true });
+  }
   if (req.method === 'POST' && what === 'admin') {
     if (!env.ADMIN_TOKEN || req.headers.get('authorization') !== `Bearer ${env.ADMIN_TOKEN}`) return json({ error: 'forbidden' }, 403);
     if (id === 'cron') return json(await cron(env));
     if (id === 'ledgers') return json(await probeLedgers(env));
+    // Bot einrichten: Webhook auf SCOUT_URL/api/telegram mit Geheimnis, Befehlsliste.
+    if (id === 'telegram') return json({
+      webhook: await tg(env, 'setWebhook', { url: `${env.SCOUT_URL}/api/telegram`, secret_token: env.TG_SECRET, allowed_updates: ['message'] }),
+      commands: await tg(env, 'setMyCommands', { commands: ['floor', 'listing', 'wallet', 'list', 'del', 'stop', 'help'].map(c => ({ command: c, description: c })) }),
+    });
+    if (id === 'alarme') return json(await alarme(env));
     if (id === 'thumb') {
       // Vorschaubild ablegen: POST /api/admin/thumb?cid=..&token=.. mit WebP im Body.
       // Entweder je Token (cid, token) oder je Quelladresse (u = srcKey), wenn mehrere NFTs dasselbe Bild teilen.
@@ -615,5 +627,80 @@ async function cron(env: Env) {
     out['markt:' + c.id] = await indexCollection(env, c.id, 'EXT', true).catch(e => ({ error: String(e).slice(0, 200) }));
   }));
   for (const c of results) { out[c.id] = await indexCollection(env, c.id, c.interface).catch(e => ({ error: String(e).slice(0, 200) })); console.log(c.id, JSON.stringify(out[c.id])); }
+  out.alarme = await alarme(env).catch(e => ({ error: String(e).slice(0, 200) }));
   return out;
+}
+
+// --- Telegram ---
+async function tg(env: Env, method: string, body: unknown) {
+  const r = await fetch(`${env.TG_API ?? 'https://api.telegram.org'}/bot${env.TG_TOKEN}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return r.json<any>().catch(() => ({ ok: false, status: r.status }));
+}
+const senden = (env: Env, chat: number, text: string) => tg(env, 'sendMessage', { chat_id: chat, text, disable_web_page_preview: true });
+
+// Sammlung aus Canister-ID, Kurzname oder Name; bei mehreren Treffern die mit dem meisten Volumen.
+const sammlungFinden = (env: Env, x: string) => env.DB.prepare(`SELECT id, name FROM collections WHERE id=?1 OR lower(alias)=lower(?1) OR lower(name)=lower(?1)
+  OR name LIKE '%' || ?1 || '%' ORDER BY (id=?1 OR lower(alias)=lower(?1) OR lower(name)=lower(?1)) DESC, volume DESC NULLS LAST LIMIT 1`).bind(x).first<any>();
+
+async function tgUpdate(env: Env, u: any) {
+  const m = u.message;
+  if (!m?.text || !m.chat?.id) return;
+  const chat = m.chat.id as number, lang = sprache(m.from?.language_code);
+  const { cmd, name, preis, arg } = befehl(m.text);
+  const antwort = (k: Parameters<typeof tgText>[0], ...a: (string | number)[]) => senden(env, chat, tgText(k, lang, ...a));
+  const db = env.DB;
+  if (cmd === '/floor' || cmd === '/listing' || cmd === '/wallet') {
+    if (((await db.prepare('SELECT count(*) n FROM tg_alerts WHERE chat=?').bind(chat).first<any>())?.n ?? 0) >= 20) return antwort('zuViele');
+    const a: Alert = { id: 0, chat, kind: cmd.slice(1) as Alert['kind'], cid: null, account: null, principal: null, max: preis, lang };
+    let label = '';
+    if (a.kind === 'wallet') {
+      const w = arg.trim();
+      if (/^[0-9a-f]{64}$/i.test(w)) a.account = w.toLowerCase();
+      else if (isPrincipal(w)) { a.principal = w; a.account = accountId(w); }
+      else return antwort('walletFalsch');
+    } else {
+      if (a.kind === 'listing' && preis === null) return antwort('preisFehlt');
+      const c = name && await sammlungFinden(env, name);
+      if (!c) return antwort('nichtGefunden', name || '–');
+      a.cid = c.id; label = c.name;
+    }
+    const r = await db.prepare('INSERT INTO tg_alerts (chat,kind,cid,account,principal,max,lang,created) VALUES (?,?,?,?,?,?,?,?)')
+      .bind(chat, a.kind, a.cid, a.account, a.principal, a.max, lang, Date.now()).run();
+    return antwort('angelegt', Number(r.meta.last_row_id), beschreibung(a, label));
+  }
+  if (cmd === '/list' || cmd === '/liste' || cmd === '/lista') {
+    const rows = (await db.prepare('SELECT a.*, c.name FROM tg_alerts a LEFT JOIN collections c ON c.id=a.cid WHERE chat=? ORDER BY a.id').bind(chat).all<any>()).results;
+    return senden(env, chat, rows.length ? rows.map(r => `${r.id}: ${beschreibung({ ...r, lang }, r.name ?? '')}`).join('\n') : tgText('keine', lang));
+  }
+  if (cmd === '/del' || cmd === '/stop') {
+    const r = cmd === '/stop' ? await db.prepare('DELETE FROM tg_alerts WHERE chat=?').bind(chat).run()
+      : await db.prepare('DELETE FROM tg_alerts WHERE chat=? AND id=?').bind(chat, Number(arg) || 0).run();
+    return antwort('geloescht', r.meta.changes ?? 0);
+  }
+  return antwort('hilfe');
+}
+
+// Neue Zeilen seit dem letzten Lauf (rowid je Tabelle) gegen die Alarme prüfen. Beim ersten Lauf nur den Stand merken,
+// damit Archiv-Importe keine Flut auslösen. Älter als 2 h wird nicht mehr gemeldet.
+async function alarme(env: Env) {
+  if (!env.TG_TOKEN) return { aus: true };
+  const db = env.DB, jetzt = Date.now();
+  const tabs = { event: 'events', sale: 'sales', transfer: 'transfers' } as const;
+  const cur = new Map((await db.prepare('SELECT tab, rid FROM tg_cursor').all<any>()).results.map(r => [r.tab, r.rid]));
+  const items: Item[] = [];
+  for (const [src, tab] of Object.entries(tabs)) {
+    const max = (await db.prepare(`SELECT coalesce(max(rowid),0) m FROM ${tab}`).first<any>())!.m;
+    if (!cur.has(tab)) { await db.prepare('INSERT INTO tg_cursor (tab,rid) VALUES (?,?)').bind(tab, max).run(); continue; }
+    if (max <= cur.get(tab)) continue;
+    const rows = (await db.prepare(`SELECT x.*, c.name FROM ${tab} x JOIN collections c ON c.id=x.cid WHERE x.rowid > ? AND x.rowid <= ? AND x.t > ? LIMIT 5000`)
+      .bind(cur.get(tab), max, jetzt - 72e5).all<any>()).results;
+    items.push(...rows.map(r => ({ ...r, src } as Item)));
+    await db.prepare('UPDATE tg_cursor SET rid=? WHERE tab=?').bind(max, tab).run();
+  }
+  if (!items.length) return { neu: 0 };
+  const alerts = (await db.prepare('SELECT * FROM tg_alerts').all<Alert>()).results;
+  const hits = treffer(alerts, items);
+  const scout = env.SCOUT_URL ?? '';
+  for (const h of hits.slice(0, 200)) await senden(env, h.alert.chat, nachricht(h.alert, h.item, scout));
+  return { neu: items.length, gesendet: Math.min(hits.length, 200) };
 }

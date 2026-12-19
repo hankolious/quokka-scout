@@ -98,3 +98,28 @@ test('feedRows: nftGeek-Feed in events', async () => {
   ]), [[c, 3994, 1, 'listed', 2200000000, null], [c, 3140, 2, 'down', 2999000000, 3999000000],
     [c, 3140, 3, 'floor', 2999000000, 3000000000], [c, 4534, 4, 'removed', null, 15000000]]);
 });
+
+test('Telegram: Befehl, Treffer, Nachricht mit DGDG-Link', async () => {
+  const { befehl, treffer, nachricht } = await import('../src/telegram.ts');
+  assert.deepEqual(befehl('/listing Poked Bots 5,5'), { cmd: '/listing', name: 'Poked Bots', preis: 550000000, arg: 'Poked Bots 5,5' });
+  assert.equal(befehl('/floor@QuokkaScoutBot motoko').preis, null);
+  const g = 'oeee4-qaaaa-aaaak-qaaeq-cai';
+  const A = [
+    { id: 1, chat: 7, kind: 'floor', cid: g, account: null, principal: null, max: 120000000000, lang: 'de' },
+    { id: 2, chat: 7, kind: 'listing', cid: g, account: null, principal: null, max: 200000000000, lang: 'en' },
+    { id: 3, chat: 8, kind: 'wallet', cid: null, account: 'aa', principal: 'p-1', max: null, lang: 'es' },
+  ] as any[];
+  const I = [
+    { src: 'event', cid: g, name: 'Motoko Ghosts', token: 4905, t: 1, kind: 'floor', price: 115000000000, old: 160000000000 },
+    { src: 'event', cid: g, name: 'Motoko Ghosts', token: 3571, t: 1, kind: 'listed', price: 175000000000, old: null },
+    { src: 'event', cid: g, name: 'Motoko Ghosts', token: 1, t: 1, kind: 'listed', price: 900000000000, old: null },
+    { src: 'event', cid: g, name: 'Motoko Ghosts', token: 2, t: 1, kind: 'floor', price: 170000000000, old: 160000000000 },
+    { src: 'sale', cid: g, name: 'Motoko Ghosts', token: 5, t: 1, price: 100000000, buyer: 'aa', seller: 'x' },
+    { src: 'transfer', cid: g, name: 'Motoko Ghosts', token: 6, t: 1, from_acc: 'y', to_acc: 'z' },
+  ] as any[];
+  const h = treffer(A, I);
+  assert.deepEqual(h.map(x => `${x.alert.id}:${x.item.token}`), ['1:4905', '2:3571', '3:5']);
+  const m = nachricht(h[0].alert, h[0].item, 'https://scout.test');
+  assert.equal(m, '📉 Floor runter: Motoko Ghosts #4906 jetzt 1,150 ICP (vorher 1,600)\nKaufen auf DGDG: https://dgdg.app/nfts/collections/motokos\nAuf Scout ansehen: https://scout.test/#/t/oeee4-qaaaa-aaaak-qaaeq-cai/4905');
+  assert.match(nachricht(h[2].alert, h[2].item, ''), /^👛 p-1 compró Motoko Ghosts #6 por 1 ICP/);
+});
