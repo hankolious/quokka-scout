@@ -252,6 +252,17 @@ export async function indexLedger(env: Env, id: string, maxBlocks = 20_000) {
   return { full: !!full, from: Number(start), to: Number(next), rows: rows.length, lost: Number(lost) };
 }
 
+// ICNaming-Name (z. B. hankolious.ic) per Reverse-Lookup, wie nftGeek. Fehler heißt: kein Name.
+const icNamingIdl = ({ IDL }: any) => IDL.Service({ reverse_resolve_principal: IDL.Func([IDL.Principal],
+  [IDL.Variant({ Ok: IDL.Opt(IDL.Text), Err: IDL.Record({ code: IDL.Nat32, message: IDL.Text }) })], ['query']) });
+async function icNaming(env: Env, p: string): Promise<string | null> {
+  try {
+    const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+    const r: any = await (Actor.createActor(icNamingIdl, { agent, canisterId: 'fi3lu-jyaaa-aaaam-aafoa-cai' }) as any).reverse_resolve_principal(Principal.fromText(p));
+    return r.Ok?.[0]?.trim() || null;
+  } catch { return null; }
+}
+
 // Ledger einmal abtasten: Index-Canister (ICRC-106) und welche Abfrage die Blöcke liefert. Für /api/admin/ledgers.
 async function probeLedgers(env: Env) {
   const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
@@ -518,7 +529,8 @@ async function api(req: Request, env: Env): Promise<Response> {
       return res;
     }
     const W = '(?1, ?2)';
-    const [tokens, activity, bought, sold, listed, primary] = await Promise.all([
+    const [name, tokens, activity, bought, sold, listed, primary] = await Promise.all([
+      principal ? icNaming(env, principal) : null,
       all(`SELECT o.cid, o.token, c.name, c.interface, c.floor, m.thumb, m.url media FROM owners o JOIN collections c ON c.id=o.cid
         LEFT JOIN media m ON m.cid=o.cid AND m.token=o.token WHERE o.account IN ${W} OR o.principal=?1 ORDER BY c.floor DESC NULLS LAST, o.cid, o.token LIMIT 5000`, id, acc),
       all(`SELECT s.cid, c.name, c.interface, s.token, s.t, s.price, s.price_usd, s.buyer, s.seller, CASE WHEN s.buyer IN ${W} THEN 'Kauf' ELSE 'Verkauf' END kind
@@ -530,7 +542,7 @@ async function api(req: Request, env: Env): Promise<Response> {
       all(`SELECT p.cid, c.name, c.interface, p.t, p.price, p.price_usd, p.seller, p.tokens FROM primary_sales p JOIN collections c ON c.id=p.cid
         WHERE p.buyer IN ${W} ORDER BY p.t DESC LIMIT 2000`, id, acc),
     ]);
-    return json({ query: id, principal, account: acc, tokens, activity, bought, sold, listed, primary });
+    return json({ query: id, principal, account: acc, name, tokens, activity, bought, sold, listed, primary });
   }
   return json({ error: 'not found' }, 404);
 }
