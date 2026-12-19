@@ -1,10 +1,10 @@
 // Quokka Scout: API und Indexer in einem Worker. Lesen per GET /api/..., Indexer per Cron oder POST /api/admin/...
 import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
-import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
+import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, listingEvents, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
 // TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
-type Env = { DB: D1Database; IC_HOST: string; BATCH: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
+type Env = { DB: D1Database; IC_HOST: string; BATCH: string; MARKT?: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
 
 const ext = ({ IDL }: any) => {
   const Listing = IDL.Record({ locked: IDL.Opt(IDL.Int), seller: IDL.Principal, price: IDL.Nat64 });
@@ -286,7 +286,8 @@ async function probeLedgers(env: Env) {
 const tryCall = async <T>(p: Promise<T>): Promise<T | null> => { try { return await p; } catch (e) { console.error(String(e).slice(0, 300)); return null; } };
 
 // Eine Sammlung vom Mainnet holen (nur Query-Calls) und in D1 schreiben. Gibt gezählte Zeilen zurück.
-export async function indexCollection(env: Env, cid: string, iface: string) {
+// nurMarkt: nur Listings und Verkäufe (zwei Query-Calls), für den Live-Feed. Besitzer bleiben beim vollen Lauf.
+export async function indexCollection(env: Env, cid: string, iface: string, nurMarkt = false) {
   const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
   const now = Date.now();
   const sql: string[] = [];
@@ -296,7 +297,7 @@ export async function indexCollection(env: Env, cid: string, iface: string) {
 
   if (iface === 'EXT') {
     const a: any = Actor.createActor(ext, { agent, canisterId: cid });
-    const [reg, lst, txs] = await Promise.all([tryCall(a.getRegistry()), tryCall(a.listings()), tryCall(a.transactions())]);
+    const [reg, lst, txs] = await Promise.all([nurMarkt ? null : tryCall(a.getRegistry()), tryCall(a.listings()), tryCall(a.transactions())]);
     if (reg) owners = (reg as any[]).map(([t, acc]) => ({ token: Number(t), account: acc, principal: null }));
     if (lst) listings = extListings(lst as any[]);
     const txs2 = txs ?? await tryCall((Actor.createActor(ext2, { agent, canisterId: cid }) as any).transactions());
@@ -334,13 +335,23 @@ export async function indexCollection(env: Env, cid: string, iface: string) {
   let f: bigint | null = null;
   if (listings) {
     f = floor(listings, BigInt(now) * 1_000_000n);
+    // Ereignisse gegen den letzten Stand. Beim ersten Lauf einer Sammlung gibt es keinen Vergleich.
+    const prev = (await env.DB.prepare('SELECT token, price, t FROM listings WHERE cid=?').bind(cid).all<any>()).results;
+    if (prev.length) {
+      const since = Math.min(...prev.map(r => r.t));
+      const ev = listingEvents(new Map(prev.map(r => [r.token, r.price])), listings, new Set(sales.filter(x => x.t >= since).map(x => x.token)));
+      const old = (await env.DB.prepare('SELECT floor FROM collections WHERE id=?').bind(cid).first<any>())?.floor;
+      if (f !== null && old && Number(f) !== old) ev.push({ token: listings.find(l => l.price === f)!.token, kind: 'floor', price: Number(f), old } as any);
+      sql.push(...inserts('INSERT INTO events (cid,token,t,kind,price,old)', ev.map(e => [cid, e.token, now, e.kind, e.price, e.old])));
+    }
     sql.push(`DELETE FROM listings WHERE cid='${cid}';`,
       ...inserts('INSERT INTO listings (cid,token,price,seller,t)', listings.map(l => [cid, l.token, Number(l.price), l.seller, now])));
     if (f !== null) sql.push(`INSERT OR REPLACE INTO floor_history (cid,t,o,h,l,c) VALUES ('${cid}',${now},${f},${f},${f},${f});`);
   }
   sql.push(...inserts('INSERT OR IGNORE INTO sales (cid,token,t,price,buyer,seller,src)', sales.map(s => [cid, s.token, s.t, s.price, s.buyer, s.seller, 'indexer'])));
   // Kennzahlen aus den eigenen Tabellen, damit Archiv und neue Daten zusammenpassen.
-  sql.push(`UPDATE collections SET indexed_at=${now}
+  sql.push(`INSERT OR REPLACE INTO market_scan (cid,t) VALUES ('${cid}',${now});`);
+  sql.push(`UPDATE collections SET ${nurMarkt ? 'id=id' : `indexed_at=${now}`}
     ${owners ? `, supply=(SELECT count(*) FROM owners WHERE cid='${cid}'), holders=(SELECT count(DISTINCT account) FROM owners WHERE cid='${cid}')` : ''}
     ${listings ? `, listed=${listings.length}, floor=${f ?? 'NULL'}, floor_usd=NULL` : ''}
     , sales=(SELECT count(*) FROM sales WHERE cid='${cid}'), volume=(SELECT sum(price) FROM sales WHERE cid='${cid}'),
@@ -440,6 +451,11 @@ async function api(req: Request, env: Env): Promise<Response> {
     ]);
     return json({ now, since, totals, period, top, low, buyers, sellers, collections });
   }
+  // Live-Feed wie bei nftGeek: Verkäufe plus Listing-Ereignisse, neueste zuerst.
+  if (what === 'live') return json(await all(`SELECT e.*, c.name, c.interface, m.thumb, m.url media FROM (
+      SELECT cid, token, t, kind, price, old, NULL buyer FROM (SELECT * FROM events ORDER BY t DESC LIMIT ?1)
+      UNION ALL SELECT cid, token, t, 'sold', price, NULL, buyer FROM (SELECT * FROM sales ORDER BY t DESC LIMIT ?1)
+    ) e JOIN collections c ON c.id=e.cid LEFT JOIN media m ON m.cid=e.cid AND m.token=e.token ORDER BY e.t DESC LIMIT ?1`, Math.min(limit, 500)));
   if (what === 'feed') return json(await all(`SELECT s.cid, c.name, c.interface, s.token, s.t, s.price, s.price_usd, s.buyer, s.seller, m.thumb, m.url media
     FROM sales s JOIN collections c ON c.id=s.cid LEFT JOIN media m ON m.cid=s.cid AND m.token=s.token ORDER BY s.t DESC LIMIT ? OFFSET ?`, Math.min(limit, 1000), offset));
   if (what === 'daily') return json((await all(
@@ -591,6 +607,13 @@ async function cron(env: Env) {
   const led = (await env.DB.prepare(`SELECT m.id FROM ledger_meta m LEFT JOIN ledger_scan s ON s.id=m.id WHERE m.api IN ('get_transactions','query_blocks')
     ORDER BY s.t NULLS FIRST LIMIT 3`).all<any>()).results;
   for (const l of led) out['ledger:' + l.id] = await indexLedger(env, l.id).catch(e => ({ error: String(e).slice(0, 200) }));
+  // Markt-Runde für den Live-Feed: aktive Sammlungen (Verkauf in 90 Tagen) alle 5 min, andere mit Listings alle 2 h.
+  const markt = (await env.DB.prepare(`SELECT c.id FROM collections c LEFT JOIN market_scan m ON m.cid=c.id WHERE c.interface='EXT'
+    AND (c.listed > 0 OR c.last_sale > ?1 - 90 * 864e5) AND coalesce(m.t, 0) + CASE WHEN c.last_sale > ?1 - 90 * 864e5 THEN 3e5 ELSE 72e5 END < ?1
+    ORDER BY m.t NULLS FIRST LIMIT ?2`).bind(now, Number(env.MARKT) || 25).all<any>()).results;
+  for (let i = 0; i < markt.length; i += 5) await Promise.all(markt.slice(i, i + 5).map(async c => {
+    out['markt:' + c.id] = await indexCollection(env, c.id, 'EXT', true).catch(e => ({ error: String(e).slice(0, 200) }));
+  }));
   for (const c of results) { out[c.id] = await indexCollection(env, c.id, c.interface).catch(e => ({ error: String(e).slice(0, 200) })); console.log(c.id, JSON.stringify(out[c.id])); }
   return out;
 }

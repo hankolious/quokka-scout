@@ -76,3 +76,12 @@ test('Vorschaubild-Schlüssel: Worker (WebCrypto) und thumbs.ts (node:crypto) re
   const u = 'https://enmg6-iqaaa-aaaak-qbpka-cai.raw.ic0.app/file/4pa74-jyaaa-aaaah-abqfq-cai_oat.gif';
   assert.equal(await srcKey(u), createHash('sha256').update(u).digest('hex').slice(0, 32));
 });
+
+test('listingEvents: gelistet, Preis runter/rauf, zurückgezogen, verkauft', async () => {
+  const { listingEvents } = await import('../src/lib.ts');
+  const before = new Map([[1, 500], [2, 300], [3, 100], [4, 200], [5, 700]]);
+  const after = [{ token: 1, price: 400n }, { token: 2, price: 350n }, { token: 3, price: 100n }, { token: 9, price: 50n }].map(l => ({ ...l, locked: null, seller: 'x' }));
+  const ev = listingEvents(before, after, new Set([5]));
+  assert.deepEqual(ev.map(e => `${e.token}:${e.kind}:${e.price}:${e.old}`).sort(),
+    ['1:down:400:500', '2:up:350:300', '4:removed:null:200', '9:listed:50:null']);
+});

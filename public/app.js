@@ -328,8 +328,20 @@ const zeit = ms => { const s = (Date.now() - ms) / 1000; return s < 3600 ? t('vo
 const zahlen = list => `<div class="zahlen">${list.map(([k, v]) => `<div class="zahl"><span>${t(k)}</span><b>${v}</b></div>`).join('')}</div>`;
 const karte = r => `<a class="karte" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r, `${r.name} #${r.token}`)}
   <div><b>${icp(r.price)} ICP</b> <span class="dim">${usd(r.price_usd)}</span><br>${esc(r.name)} #${r.token}<br><span class="dim">${zeit(r.t)}</span></div></a>`;
-const zeile = r => `<li><a href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}</a>
-  <div><a href="#/c/${r.cid}">${esc(r.name)}</a> #${r.token}<br><span class="dim">${zeit(r.t)} · ${wallet(r.buyer)}</span></div><b>${icp(r.price)} ICP</b></li>`;
+// Live-Feed: ein Ereignis je Zeile, Texte wie bei nftGeek.
+const uhr = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+const was = r => r.kind === 'sold' ? `<span class="auf">●</span> ${t('Verkauft für {0} ICP', icp(r.price))}`
+  : r.kind === 'listed' ? `<span class="neu">●</span> ${t('Gelistet für {0} ICP', icp(r.price))}`
+  : r.kind === 'down' ? `<span class="ab">↓</span> ${t('Preis runter von {0} auf {1} ICP', icp(r.old), icp(r.price))}`
+  : r.kind === 'up' ? `<span class="auf">↑</span> ${t('Preis rauf von {0} auf {1} ICP', icp(r.old), icp(r.price))}`
+  : r.kind === 'removed' ? `<span class="dim">✕</span> ${t('Listing zurückgezogen')}`
+  : `<span class="${r.price < r.old ? 'ab' : 'auf'}">${r.price < r.old ? '↓' : '↑'}</span> ${t(r.price < r.old ? 'Floor runter! Neuer Floor: {0} ICP' : 'Floor rauf! Neuer Floor: {0} ICP', icp(r.price))} ${prozent(r.price, r.old)}`;
+const ereignis = r => `<li><a href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}</a>
+  <div><span class="dim">${Date.now() - r.t < 864e5 ? uhr(r.t) : zeit(r.t)}</span> <a href="#/c/${r.cid}">${esc(r.name)}</a> #${r.token}<br>${was(r)}</div></li>`;
+// Läuft nur, solange die Seite offen ist, die das Element enthält.
+function liveNeu(el, url, filter = () => true) {
+  const id = setInterval(async () => { if (!el.isConnected) return clearInterval(id); el.innerHTML = (await get(url)).filter(filter).map(ereignis).join(''); }, 30_000);
+}
 const prozent = (a, b) => !b ? (a ? `<span class="neu">${t('neu')}</span>` : '–') : `<span class="${a >= b ? 'auf' : 'ab'}">${a >= b ? '+' : ''}${Math.round(100 * (a - b) / b)} %</span>`;
 
 function balken(el, pts, i, label, fmt) {
@@ -342,7 +354,7 @@ function balken(el, pts, i, label, fmt) {
 let bereich = '24h';
 async function startseite() {
   document.title = t('Markt') + ' | Quokka Scout';
-  const [m, daily, feed] = await Promise.all([get('/market?range=' + bereich), get('/daily'), get('/feed?limit=12')]);
+  const [m, daily, feed] = await Promise.all([get('/market?range=' + bereich), get('/daily'), get('/live?limit=12')]);
   const B = { '24h': t('24 Stunden'), '7d': t('7 Tage'), '30d': t('30 Tage'), all: t('Allzeit') };
   app.innerHTML = `<h1>${t('NFT-Markt auf ICP')}</h1>
     ${zahlen([['Verkäufe gesamt', num(m.totals.sales)], ['Volumen gesamt', icp(m.totals.volume) + ' ICP'], ['Volumen USD (bis Abzug)', usd(m.totals.volume_usd)], ['Sammlungen', num((await sammlungen()).length)]])}
@@ -352,7 +364,7 @@ async function startseite() {
     <div class="raster">${m.top.map(karte).join('') || `<p class="dim">${t('Keine Verkäufe in diesem Zeitraum.')}</p>`}</div>
     <div class="zwei">
       <section><h2 class="mit-leiste">${t('Sammlungen')} · ${B[bereich]}</h2><div id="trend"></div></section>
-      <section><h2>${t('Letzte Verkäufe')} <a class="klein-link" href="#/feed">${t('alle')}</a></h2><ul class="liste">${feed.map(zeile).join('')}</ul></section>
+      <section><h2>${t('Live-Feed')} <a class="klein-link" href="#/feed">${t('alle')}</a></h2><ul class="liste" id="live">${feed.map(ereignis).join('')}</ul></section>
     </div>
     <div class="zwei">
       <section><h2>${t('Top-Käufer')}</h2><ol class="rang">${m.buyers.map(b => `<li>${wallet(b.who)}<span class="dim">${t('{0} Käufe', num(b.n))}</span><b>${icp(b.volume)} ICP</b></li>`).join('') || '<li class="dim">–</li>'}</ol></section>
@@ -373,21 +385,22 @@ async function startseite() {
   ] });
   // CSV-Leiste in die Überschrift, damit beide Spalten oben gleich hoch anfangen.
   app.querySelector('h2.mit-leiste').append(app.querySelector('#trend .leiste'));
+  liveNeu(app.querySelector('#live'), '/live?limit=12');
   balken(app.querySelector('#b1'), daily, 2, 'Volumen je Tag in ICP', v => icp(v));
   balken(app.querySelector('#b2'), daily, 1, 'Verkäufe je Tag', num);
 }
 
+let feedArt = '';
 async function feedseite() {
-  document.title = 'Feed | Quokka Scout';
-  const rows = await get('/feed?limit=1000');
-  app.innerHTML = `<h1>${t('Letzte Verkäufe')}</h1><p class="dim">${t('Die letzten {0} Verkäufe über alle Sammlungen.', num(rows.length))}</p><div id="t"></div>`;
-  tabelle(app.querySelector('#t'), { rows, name: 'feed', filter: r => `${r.name} ${r.buyer} ${r.seller}`, cols: [
-    { label: 'NFT', key: 'name', html: r => `<a class="name" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}${esc(r.name)} #${r.token}</a>` },
-    { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
-    { label: 'Zeit', key: 't', html: r => zeit(r.t), csv: r => new Date(r.t).toISOString() },
-    { label: 'Käufer', key: 'buyer', html: r => wallet(r.buyer) },
-    { label: 'Verkäufer', key: 'seller', html: r => wallet(r.seller) },
-  ] });
+  document.title = t('Live-Feed') + ' | Quokka Scout';
+  const A = { '': 'Alle', sold: 'Verkäufe', listed: 'Gelistet', preis: 'Preisänderungen', removed: 'Zurückgezogen', floor: 'Floor' };
+  const passt = r => !feedArt || r.kind === feedArt || (feedArt === 'preis' && (r.kind === 'up' || r.kind === 'down'));
+  const rows = await get('/live?limit=500');
+  app.innerHTML = `<h1>${t('Live-Feed')}</h1><p class="dim">${t('Verkäufe und Listing-Änderungen über alle Sammlungen, aktualisiert alle 30 Sekunden.')}</p>
+    <div class="reiter" role="tablist">${Object.entries(A).map(([k, v]) => `<button role="tab" data-a="${k}" aria-selected="${k === feedArt}">${t(v)}</button>`).join('')}</div>
+    <ul class="liste" id="live">${rows.filter(passt).map(ereignis).join('') || `<li class="dim">${t('Keine Einträge')}</li>`}</ul>`;
+  app.querySelector('.reiter').onclick = e => { if (e.target.dataset.a != null) { feedArt = e.target.dataset.a; route(); } };
+  liveNeu(app.querySelector('#live'), '/live?limit=500', passt);
 }
 
 // --- Halter-Snapshot über mehrere Sammlungen (z. B. für Airdrops) ---

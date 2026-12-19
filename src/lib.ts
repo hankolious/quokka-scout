@@ -142,3 +142,17 @@ export async function srcKey(src: string) {
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(src)));
   return Array.from(h.subarray(0, 16), b => b.toString(16).padStart(2, '0')).join('');
 }
+
+// Listing-Ereignisse aus zwei Ständen: neu gelistet, Preis rauf/runter, zurückgezogen.
+// Verkaufte Token fallen aus „zurückgezogen“ heraus, die stehen schon als Verkauf im Feed.
+export function listingEvents(before: Map<number, number>, after: Listing[], sold: Set<number>) {
+  const ev: { token: number; kind: 'listed' | 'up' | 'down' | 'removed'; price: number | null; old: number | null }[] = [];
+  const now = new Map(after.map(l => [l.token, Number(l.price)]));
+  for (const [token, price] of now) {
+    const old = before.get(token);
+    if (old === undefined) ev.push({ token, kind: 'listed', price, old: null });
+    else if (old !== price) ev.push({ token, kind: price < old ? 'down' : 'up', price, old });
+  }
+  for (const [token, old] of before) if (!now.has(token) && !sold.has(token)) ev.push({ token, kind: 'removed', price: null, old });
+  return ev;
+}

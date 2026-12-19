@@ -5,7 +5,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "directory": "public", "run_worker_first": ["/api/*"] },
   // Alle 10 Minuten die am längsten nicht indexierten Sammlungen abfragen.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  "triggers": { "crons": ["* * * * *"] },
   "vars": { "IC_HOST": "https://icp-api.io", "BATCH": "10" },
   // database_id ist ein Platzhalter für lokal. Vor einem Deploy (nur mit Hanks Freigabe) mit `wrangler d1 create` ersetzen.
   // Vorschaubilder (WebP, 256 px), von thumbs.ts erzeugt. Lokal ohne Konto; in der Cloud braucht es einen R2-Bucket.
