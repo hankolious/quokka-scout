@@ -32,7 +32,7 @@ await page.waitForSelector('#top .karte');
 await page.locator('#chart').screenshot({ path: `${out}/2b-chart.png` });
 await page.goto(B + '#/c/bzsui-sqaaa-aaaah-qce2a-cai/verkaeufe');
 await page.waitForSelector('tbody tr td img');
-const src = await page.evaluate(() => [...document.querySelectorAll('tbody img')].map((i: any) => i.getAttribute('src')).find(s => s.includes('ej3pw')));
+const src = await page.evaluate(() => [...document.querySelectorAll('tbody img')].map((i: any) => (i.getAttribute('src') ?? '') + ' ' + (i.dataset.fb ?? '')).find(s => s.includes('ej3pw')));
 assert.ok(src?.includes('tokenid=ej3pw-sqkor-uwiaa-aaaaa-b4arg-qaqca-aaba4-a'), 'tid im Browser');
 await waitImg();
 console.log('Sammlung: Bilder geladen', await imgsOk());
