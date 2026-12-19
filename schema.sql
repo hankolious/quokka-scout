@@ -1,0 +1,37 @@
+-- Quokka Scout. Preise in e8s (ICP), USD in 1/10000 $ wie im nftGeek-Abzug. Zeiten in ms.
+CREATE TABLE IF NOT EXISTS collections (
+  id TEXT PRIMARY KEY, name TEXT, alias TEXT, interface TEXT,
+  supply INTEGER, floor INTEGER, floor_usd INTEGER, listed INTEGER, holders INTEGER,
+  volume INTEGER, volume_usd INTEGER, sales INTEGER, first_sale INTEGER, last_sale INTEGER,
+  indexed_at INTEGER
+);
+-- Zweitmarkt-Verkäufe. Archiv und Indexer treffen sich über den UNIQUE-Schlüssel.
+CREATE TABLE IF NOT EXISTS sales (
+  cid TEXT NOT NULL, token INTEGER NOT NULL, t INTEGER NOT NULL, price INTEGER NOT NULL, price_usd INTEGER,
+  buyer TEXT, seller TEXT, src TEXT,
+  UNIQUE (cid, token, t, price)
+);
+CREATE INDEX IF NOT EXISTS sales_t ON sales (cid, t);
+CREATE INDEX IF NOT EXISTS sales_buyer ON sales (buyer);
+CREATE INDEX IF NOT EXISTS sales_seller ON sales (seller);
+-- Erstverkäufe (Launchpad), oft mehrere Token je Kauf.
+CREATE TABLE IF NOT EXISTS primary_sales (
+  cid TEXT NOT NULL, t INTEGER NOT NULL, price INTEGER, price_usd INTEGER, buyer TEXT, seller TEXT, tokens TEXT
+);
+CREATE INDEX IF NOT EXISTS primary_cid ON primary_sales (cid);
+-- Aktueller Besitzer je Token. account = Account-ID (hex) bei EXT, Principal bei ICRC-7.
+CREATE TABLE IF NOT EXISTS owners (
+  cid TEXT NOT NULL, token INTEGER NOT NULL, account TEXT NOT NULL, principal TEXT, seen INTEGER,
+  PRIMARY KEY (cid, token)
+);
+CREATE INDEX IF NOT EXISTS owners_account ON owners (account);
+CREATE INDEX IF NOT EXISTS owners_principal ON owners (principal);
+CREATE TABLE IF NOT EXISTS listings (
+  cid TEXT NOT NULL, token INTEGER NOT NULL, price INTEGER NOT NULL, price_usd INTEGER, seller TEXT, t INTEGER,
+  PRIMARY KEY (cid, token)
+);
+-- Floor-Verlauf (Kerzen aus dem Archiv, Punkte vom Indexer mit o=h=l=c).
+CREATE TABLE IF NOT EXISTS floor_history (
+  cid TEXT NOT NULL, t INTEGER NOT NULL, o INTEGER, h INTEGER, l INTEGER, c INTEGER,
+  PRIMARY KEY (cid, t)
+);

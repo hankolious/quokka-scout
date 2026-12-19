@@ -1,0 +1,98 @@
+// Reine Logik ohne Netz und ohne Datenbank: EXT-Token-IDs, Account-IDs, Floor, Umformen der Canister-Antworten.
+import { Principal } from '@icp-sdk/core/principal';
+import { sha224 } from '@noble/hashes/sha2';
+
+const TID = [0x0a, 0x74, 0x69, 0x64]; // "\x0Atid"
+
+// EXT TokenIdentifier aus Canister und Index.
+export function tokenIdentifier(canister: string, index: number): string {
+  const c = Principal.fromText(canister).toUint8Array();
+  const b = new Uint8Array(4 + c.length + 4);
+  b.set(TID); b.set(c, 4);
+  new DataView(b.buffer).setUint32(4 + c.length, index);
+  return Principal.fromUint8Array(b).toText();
+}
+
+// Index aus einem EXT TokenIdentifier. Prüft, dass er zur Sammlung gehört.
+export function tokenIndex(tid: string, canister: string): number | null {
+  const b = Principal.fromText(tid).toUint8Array();
+  const c = Principal.fromText(canister).toUint8Array();
+  if (b.length !== c.length + 8 || TID.some((x, i) => b[i] !== x) || c.some((x, i) => b[4 + i] !== x)) return null;
+  return new DataView(b.buffer, b.byteOffset).getUint32(4 + c.length);
+}
+
+const CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = (b: Uint8Array) => { let c = 0xffffffff; for (const x of b) c = CRC[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const hex = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+
+// ICP-Ledger Account-ID (hex) eines Principals mit Standard-Subaccount.
+export function accountId(principal: string, sub: Uint8Array = new Uint8Array(32)): string {
+  const p = Principal.fromText(principal).toUint8Array();
+  const h = sha224(Uint8Array.from([0x0a, ...new TextEncoder().encode('account-id'), ...p, ...sub]));
+  const out = new Uint8Array(32);
+  new DataView(out.buffer).setUint32(0, crc32(h));
+  out.set(h, 4);
+  return hex(out);
+}
+
+export type Listing = { token: number; price: bigint; locked?: bigint | null; seller: string };
+
+// Floor: billigstes Listing, das nicht gerade in einem Kauf gesperrt ist. Preise in e8s.
+export function floor(listings: Listing[], nowNs: bigint): bigint | null {
+  let f: bigint | null = null;
+  for (const l of listings) {
+    if (l.price <= 0n || (l.locked != null && l.locked > nowNs)) continue;
+    if (f === null || l.price < f) f = l.price;
+  }
+  return f;
+}
+
+const text = (p: any) => (typeof p === 'string' ? p : p.toText());
+
+// EXT transactions() -> Zeilen für sales. Zeit kommt in ns, gespeichert wird ms wie im Archiv.
+export function extSales(canister: string, txs: any[]) {
+  const out: { token: number; t: number; price: number; buyer: string; seller: string }[] = [];
+  for (const x of txs) {
+    const token = tokenIndex(x.token, canister);
+    if (token === null) continue;
+    out.push({ token, t: Number(BigInt(x.time) / 1_000_000n), price: Number(x.price), buyer: x.buyer, seller: text(x.seller) });
+  }
+  return out;
+}
+
+// EXT listings() -> Listing[]
+export const extListings = (rows: any[]): Listing[] =>
+  rows.map(([token, l]) => ({ token: Number(token), price: BigInt(l.price), locked: l.locked?.[0] ?? null, seller: text(l.seller) }));
+
+// ICRC-7 icrc7_owner_of: Besitzer ist Principal (Standard-Subaccount) oder Principal mit Subaccount.
+// account = Ledger-Account-ID, damit Portfolio-Suchen per Principal oder Account-ID beide Standards treffen.
+export function icrc7Owners(tokens: bigint[], owners: any[]) {
+  const out: { token: number; account: string; principal: string }[] = [];
+  tokens.forEach((t, i) => {
+    const o = owners[i]?.[0];
+    if (!o) return;
+    const p = text(o.owner), sub = o.subaccount?.[0];
+    out.push({ token: Number(t), account: accountId(p, sub ? Uint8Array.from(sub) : undefined), principal: p });
+  });
+  return out;
+}
+
+// SQL-Literale für Massen-Inserts (Archiv-Import und Indexer).
+const MAX = 90_000; // D1 erlaubt 100 KB je Anweisung
+
+export const q = (v: unknown): string =>
+  v === null || v === undefined ? 'NULL' : typeof v === 'number' ? (Number.isFinite(v) ? String(Math.trunc(v)) : 'NULL') : `'${String(v).replaceAll("'", "''")}'`;
+
+// Mehrzeilige INSERTs, jeder unter MAX Bytes.
+export function inserts(head: string, rows: unknown[][]): string[] {
+  const out: string[] = [];
+  let cur: string[] = [];
+  let len = 0;
+  for (const r of rows) {
+    const s = `(${r.map(q).join(',')})`;
+    if (cur.length && len + s.length > MAX) { out.push(`${head} VALUES ${cur.join(',')};`); cur = []; len = 0; }
+    cur.push(s); len += s.length + 1;
+  }
+  if (cur.length) out.push(`${head} VALUES ${cur.join(',')};`);
+  return out;
+}

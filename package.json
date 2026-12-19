@@ -1,0 +1,15 @@
+{
+  "name": "quokka-scout",
+  "private": true,
+  "type": "module",
+  "description": "Quokka Scout: NFT-Übersicht für ICP (Sammlungen, Halter, Verkäufe, Floor, Portfolio). Worker plus D1, lokal.",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "db:init": "wrangler d1 execute scout --local --file schema.sql",
+    "import": "node import.ts",
+    "dev": "wrangler dev --test-scheduled"
+  },
+  "devDependencies": {
+    "wrangler": "^4.176.0"
+  }
+}
