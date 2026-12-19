@@ -1,7 +1,8 @@
+import { mkdirSync } from 'node:fs';
 // Browser-Prüfung gegen den laufenden `npm run dev` (Port 8790). Aufruf: node test/browser.ts [ausgabeordner]
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-const B = 'http://localhost:8790/', out = process.argv[2] ?? '.';
+const B = 'http://localhost:8790/', out = process.argv[2] ?? '.test-out'; mkdirSync(out, { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, acceptDownloads: true });
 const errors: string[] = [];

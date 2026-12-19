@@ -1,2 +1,4 @@
 .wrangler/
 .import/
+.test-out/
+_*.ts
