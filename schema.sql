@@ -35,3 +35,8 @@ CREATE TABLE IF NOT EXISTS floor_history (
   cid TEXT NOT NULL, t INTEGER NOT NULL, o INTEGER, h INTEGER, l INTEGER, c INTEGER,
   PRIMARY KEY (cid, t)
 );
+-- Bild/Video je Token aus dem nftGeek-Abzug (collection-resources), wenn der Sammlungs-Canister es nicht selbst liefert.
+CREATE TABLE IF NOT EXISTS media (
+  cid TEXT NOT NULL, token INTEGER NOT NULL, thumb TEXT, url TEXT,
+  PRIMARY KEY (cid, token)
+);

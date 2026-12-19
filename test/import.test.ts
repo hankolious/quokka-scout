@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { collectionSql } from '../import.ts';
+import { collectionSql, mediaRow } from '../import.ts';
 import { inserts } from '../src/lib.ts';
 
 const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
@@ -19,6 +19,7 @@ const parts = {
   registry: [{ uniqueIdentifier: { id: 'acc1' }, principal: P('p1'), tokenIds: [0, 1] }, { uniqueIdentifier: { id: 'acc2' }, tokenIds: [2] }],
   listings: [{ tokenId: 2, price: 100, timeMillis: 5, uniqueIdentifier: P('s') }],
   chart: [[1000, 1, 2, 0, 1, 0]],
+  resources: [{ tokenId: 2, resources: { thumb: 'https://x/t.jpg', url: 'https://x/v.mp4' } }, { tokenId: 1, resources: { canisterId: 'aaaaa-aa' } }],
 };
 
 test('Import schreibt alle Teile und ist wiederholbar', () => {
@@ -26,7 +27,7 @@ test('Import schreibt alle Teile und ist wiederholbar', () => {
   db.exec(schema);
   for (let i = 0; i < 2; i++) for (const s of collectionSql('aaaaa-aa', parts)) db.exec(s);
   const n = (t: string) => (db.prepare(`SELECT count(*) n FROM ${t}`).get() as any).n;
-  assert.deepEqual([n('collections'), n('sales'), n('primary_sales'), n('owners'), n('listings'), n('floor_history')], [1, 2, 1, 3, 1, 1]);
+  assert.deepEqual([n('collections'), n('sales'), n('primary_sales'), n('owners'), n('listings'), n('floor_history'), n('media')], [1, 2, 1, 3, 1, 1, 1]);
   const c: any = db.prepare('SELECT * FROM collections').get();
   assert.equal(c.name, "Bob's Bots");
   assert.equal(c.floor, 100);
@@ -39,4 +40,14 @@ test('Lange INSERTs werden unter 100 KB geteilt', () => {
   assert.ok(s.length > 1);
   assert.ok(s.every(x => x.length < 100_000));
   assert.equal(s.join('').match(/\('x/g)!.length, 5000);
+});
+
+test('Bildzuordnung: Thumbnail ist nie Video oder 3D', () => {
+  assert.deepEqual(mediaRow({ thumb: 'a.jpeg', url: 'a.mp4' }), ['a.jpeg', 'a.mp4']);
+  assert.deepEqual(mediaRow({ url: 'b.mp4' }), [null, 'b.mp4']);
+  assert.deepEqual(mediaRow({ url: 'm.glb' }), [null, 'm.glb']);
+  assert.deepEqual(mediaRow({ fileType: 'video', filePath: 'https://c/19' }), [null, 'https://c/19']);
+  assert.deepEqual(mediaRow({ fileType: 'image', filePath: 'https://c/18' }), ['https://c/18', 'https://c/18']);
+  assert.deepEqual(mediaRow({ photoLink: 'p.png', videoLink: 'v.mp4' }), ['p.png', 'v.mp4']);
+  assert.equal(mediaRow({ canisterId: 'aaaaa-aa' }), null);
 });

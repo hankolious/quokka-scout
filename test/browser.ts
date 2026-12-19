@@ -48,6 +48,10 @@ await page.screenshot({ path: `${out}/4-wallet.png` });
 await page.goto(B + '#/w/swzv3-ndtn7-mttwa-3i3x5-7hb2g-tsy63-cjsue-6kfc5-xfoet-xy4fz-7ae');
 await page.waitForSelector('.zahl b');
 console.log('Principal-Suche NFTs:', await page.locator('.zahl b').first().textContent());
+// Streaming-Canister (Gateway 503): Bild kommt über /api/img
+await page.goto(B + '#/c/jv55j-riaaa-aaaal-abvnq-cai/listings');
+await page.waitForFunction(() => [...document.querySelectorAll('main img')].some((i: any) => i.src.includes('/api/img/') && i.naturalWidth > 0), null, { timeout: 60000 });
+console.log('Mutant Army über Proxy: ok');
 assert.deepEqual(errors, []);
 await browser.close();
 console.log('OK');

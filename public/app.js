@@ -21,14 +21,30 @@ function toText(bytes) {
   return s.match(/.{1,5}/g).join('-');
 }
 const tid = (cid, i) => toText([10, 116, 105, 100, ...fromText(cid), i >>> 24, (i >>> 16) & 255, (i >>> 8) & 255, i & 255]);
-const img = (c, token) => c.interface === 'EXT' ? `https://${c.id}.raw.icp0.io/?tokenid=${tid(c.id, token)}&type=thumbnail` : 'logo.png';
-// Manche Canister kennen type=thumbnail nicht: dann das volle Bild, danach Platzhalter.
+const VIDEO = /\.(mp4|webm|mov)(\?|#|$)/i;
+const leer = '<img alt="" src="logo.png" class="leer">';
+const video = (src, big) => `<video src="${esc(src)}${big ? '' : '#t=0.1'}" muted loop playsinline preload="metadata" ${big ? 'autoplay controls' : ''}></video>`;
+// Bild oder Video eines Tokens. row trägt thumb/media aus der Archiv-Zuordnung, sonst fragen wir den EXT-Canister.
+function pic(c, token, row = {}, alt = '', big = false) {
+  const ext = c.interface === 'EXT' && token != null ? `https://${c.id}.raw.icp0.io/?tokenid=${tid(c.id, token)}` : null;
+  const m = row.media && !/\.glb(\?|$)/i.test(row.media) ? row.media : null;
+  const src = big ? (m ?? row.thumb ?? ext) : (row.thumb ?? (ext && ext + '&type=thumbnail') ?? m);
+  if (!src) return leer;
+  if (VIDEO.test(src)) return video(src, big);
+  return `<img loading="lazy" alt="${esc(alt)}" src="${esc(src)}"${ext ? ` data-cid="${c.id}" data-token="${token}"` : ''}${big ? ' data-big="1"' : ''}>`;
+}
+// Rückfall, wenn ein Bild nicht lädt: ohne Thumbnail, dann über unseren Worker (Streaming-Canister), dann als Video, dann Platzhalter.
 document.addEventListener('error', e => {
   const el = e.target;
-  if (el.tagName !== 'IMG') return;
+  if (el.tagName === 'VIDEO') { el.outerHTML = leer; return; }
+  if (el.tagName !== 'IMG' || el.classList.contains('leer')) return;
+  const proxy = el.dataset.cid && `${API}/img/${el.dataset.cid}/${el.dataset.token}`;
   if (el.src.includes('&type=thumbnail')) el.src = el.src.replace('&type=thumbnail', '');
-  else if (!el.src.endsWith('logo.png')) { el.src = 'logo.png'; el.style.opacity = .25; }
+  else if (proxy && !el.src.includes('/img/')) el.src = proxy;
+  else if (proxy && !el.dataset.vid) el.outerHTML = video(proxy, !!el.dataset.big);
+  else el.outerHTML = leer;
 }, true);
+const cover = c => c.cover ? `<img loading="lazy" alt="" src="${esc(c.cover)}">` : pic(c, c.first_token ?? 0);
 
 // --- Formatierung ---
 const icp = e8s => e8s == null ? '–' : (e8s / 1e8).toLocaleString('de-DE', { maximumFractionDigits: e8s >= 1e11 ? 0 : 2 });
@@ -99,7 +115,7 @@ async function startseite() {
   tabelle(app.querySelector('#t'), {
     rows, name: 'sammlungen', filter: r => r.name + ' ' + r.id,
     cols: [
-      { label: 'Sammlung', key: 'name', html: r => `<a class="name" href="#/c/${r.id}"><img loading="lazy" alt="" src="${img(r, 0)}">${esc(r.name)}</a>` },
+      { label: 'Sammlung', key: 'name', html: r => `<a class="name" href="#/c/${r.id}">${cover(r)}${esc(r.name)}</a>` },
       { label: 'Floor', key: 'floor', num: 1, html: r => icp(r.floor), csv: r => r.floor == null ? '' : r.floor / 1e8 },
       { label: 'Volumen', key: 'volume', num: 1, html: r => icp(r.volume), csv: r => r.volume == null ? '' : r.volume / 1e8 },
       { label: 'Verkäufe', key: 'sales', num: 1, html: r => num(r.sales) },
@@ -115,7 +131,7 @@ async function startseite() {
 async function sammlung(id, reiter = 'halter') {
   const c = await get('/collection/' + id);
   document.title = c.name + ' | Quokka Scout';
-  app.innerHTML = `<div class="kopf"><img alt="" src="${img(c, 0)}"><div><h1>${esc(c.name)}</h1>
+  app.innerHTML = `<div class="kopf">${cover(c)}<div><h1>${esc(c.name)}</h1>
     <div class="mono dim">${c.id} · ${esc(c.interface)}</div>
     <div class="dim">${c.indexed_at ? 'Zuletzt abgefragt ' + datum(c.indexed_at) : 'Stand nftGeek-Abzug'}</div></div></div>
     <div class="zahlen">
@@ -130,7 +146,7 @@ async function sammlung(id, reiter = 'halter') {
   get(`/collection/${id}/floor`).then(p => chart(app.querySelector('#chart'), p));
   const t = app.querySelector('#t');
   const alles = sub => () => get(`/collection/${id}/${sub}?limit=50000`);
-  const token = r => `<span class="name"><img loading="lazy" alt="" src="${img(c, r.token)}">#${r.token}</span>`;
+  const token = r => `<span class="name">${pic(c, r.token, r)}#${r.token}</span>`;
   if (reiter === 'halter') {
     const rows = await get(`/collection/${id}/holders?limit=50000`);
     tabelle(t, { rows, name: `${c.alias ?? id}-halter`, filter: r => r.account + ' ' + (r.principal ?? ''), cols: [
@@ -177,7 +193,7 @@ async function portfolio(id) {
     <div class="zahlen">${[['NFTs', num(w.tokens.length)], ['Sammlungen', num(anzahl)], ['Wert nach Floor', icp(wert) + ' ICP'], ['Käufe und Verkäufe', num(w.activity.length)]]
       .map(([k, v]) => `<div class="zahl"><span>${k}</span><b>${v}</b></div>`).join('')}</div>
     <h2>NFTs</h2><div class="leiste"><button id="pcsv">CSV</button></div>
-    <div class="raster">${w.tokens.slice(0, 300).map(t => { const c = cs.get(t.cid) ?? { id: t.cid, interface: 'EXT' }; return `<a class="karte" href="#/c/${t.cid}"><img loading="lazy" alt="${esc(t.name)} #${t.token}" src="${img(c, t.token)}"><div>${esc(t.name)} #${t.token}<br><span class="dim">Floor ${icp(t.floor)}</span></div></a>`; }).join('') || '<p class="dim">Keine NFTs gefunden.</p>'}</div>
+    <div class="raster">${w.tokens.slice(0, 300).map(t => { const c = cs.get(t.cid) ?? { id: t.cid, interface: 'EXT' }; return `<a class="karte" href="#/c/${t.cid}">${pic(c, t.token, t, `${t.name} #${t.token}`)}<div>${esc(t.name)} #${t.token}<br><span class="dim">Floor ${icp(t.floor)}</span></div></a>`; }).join('') || '<p class="dim">Keine NFTs gefunden.</p>'}</div>
     ${w.tokens.length > 300 ? `<p class="dim">Erste 300 von ${num(w.tokens.length)} gezeigt, alle im CSV.</p>` : ''}
     <h2>Käufe und Verkäufe</h2><div id="t"></div>`;
   app.querySelector('#pcsv').onclick = () => csv('portfolio-' + kurz(id), [{ label: 'Sammlung', key: 'name' }, { label: 'Canister', key: 'cid' }, { label: 'Token', key: 'token' }, { label: 'Floor ICP', key: 'floor', csv: r => r.floor == null ? '' : r.floor / 1e8 }], w.tokens);

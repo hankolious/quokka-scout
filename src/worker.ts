@@ -1,7 +1,7 @@
 // Quokka Scout: API und Indexer in einem Worker. Lesen per GET /api/..., Indexer per Cron oder POST /api/admin/...
 import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
-import { accountId, extListings, extSales, floor, icrc7Owners, inserts } from './lib.ts';
+import { accountId, extListings, extSales, floor, icrc7Owners, inserts, tokenIdentifier } from './lib.ts';
 
 type Env = { DB: D1Database; IC_HOST: string; BATCH: string; ADMIN_TOKEN?: string };
 
@@ -26,6 +26,43 @@ const icrc7 = ({ IDL }: any) => {
     icrc7_owner_of: IDL.Func([IDL.Vec(IDL.Nat)], [IDL.Vec(IDL.Opt(Account))], ['query']),
   });
 };
+
+// http_request mit Streaming. Manche Sammlungen (z. B. Poked Bots Mutant Army) streamen aus einem zweiten Canister;
+// das HTTP-Gateway lehnt das ab (503), per Query-Call geht es.
+const httpTypes = (IDL: any) => {
+  const Token = IDL.Rec(), Callback = IDL.Rec();
+  const Chunk = IDL.Record({ body: IDL.Vec(IDL.Nat8), token: IDL.Opt(Token) });
+  Callback.fill(IDL.Func([Token], [Chunk], ['query']));
+  Token.fill(IDL.Record({ key: IDL.Text, nested: IDL.Vec(IDL.Tuple(Callback, Token)), start: IDL.Tuple(IDL.Nat, IDL.Nat), stop: IDL.Tuple(IDL.Nat, IDL.Nat) }));
+  return { Token, Chunk, Callback };
+};
+const httpIdl = ({ IDL }: any) => {
+  const { Token, Callback } = httpTypes(IDL), H = IDL.Tuple(IDL.Text, IDL.Text);
+  return IDL.Service({ http_request: IDL.Func([IDL.Record({ url: IDL.Text, method: IDL.Text, body: IDL.Vec(IDL.Nat8), headers: IDL.Vec(H) })],
+    [IDL.Record({ body: IDL.Vec(IDL.Nat8), headers: IDL.Vec(H), status_code: IDL.Nat16,
+      streaming_strategy: IDL.Opt(IDL.Variant({ Callback: IDL.Record({ callback: Callback, token: Token }) })) })], ['query']) });
+};
+const MAX_BYTES = 20_000_000;
+
+async function image(env: Env, cid: string, token: number): Promise<Response> {
+  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const a: any = Actor.createActor(httpIdl, { agent, canisterId: cid });
+  const r = await a.http_request({ url: `/?tokenid=${tokenIdentifier(cid, token)}&type=thumbnail`, method: 'GET', body: [], headers: [] });
+  if (r.status_code !== 200) return new Response('not found', { status: 404 });
+  const parts: Uint8Array[] = [Uint8Array.from(r.body)];
+  let size = parts[0].length;
+  const s = r.streaming_strategy[0]?.Callback;
+  if (s) {
+    const [p, method] = s.callback;
+    const cb: any = Actor.createActor(({ IDL }: any) => { const { Token, Chunk } = httpTypes(IDL); return IDL.Service({ [method]: IDL.Func([Token], [Chunk], ['query']) }); }, { agent, canisterId: p });
+    for (let tok = s.token; tok && size < MAX_BYTES;) { const c = await cb[method](tok); parts.push(Uint8Array.from(c.body)); size += c.body.length; tok = c.token[0]; }
+  }
+  const type = r.headers.find(([k]: string[]) => k.toLowerCase() === 'content-type')?.[1] ?? 'application/octet-stream';
+  if (!/^(image|video)\//.test(type)) return new Response('not media', { status: 415 });
+  const body = new Uint8Array(size);
+  let o = 0; for (const x of parts) { body.set(x, o); o += x.length; }
+  return new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=604800, immutable', 'access-control-allow-origin': '*' } });
+}
 
 const tryCall = async <T>(p: Promise<T>): Promise<T | null> => { try { return await p; } catch (e) { console.error(String(e).slice(0, 300)); return null; } };
 
@@ -118,27 +155,40 @@ async function api(req: Request, env: Env): Promise<Response> {
   }
   if (req.method !== 'GET') return json({ error: 'method' }, 405);
 
+  if (what === 'img' && id && isPrincipal(id) && /^\d+$/.test(sub ?? '')) {
+    // Nur als Rückfall, wenn das Gateway scheitert. Ergebnis im Cloudflare-Cache, damit jeder Canister einmal gefragt wird.
+    const cache = (caches as any).default as Cache, key = new Request(url.toString());
+    const hit = await cache.match(key);
+    if (hit) return hit;
+    const res = await image(env, id, Number(sub)).catch(() => new Response('not found', { status: 404 }));
+    if (res.ok) await cache.put(key, res.clone());
+    return res;
+  }
   if (what === 'collections') return json(await all(
-    'SELECT id,name,interface,supply,floor,listed,holders,volume,volume_usd,sales,last_sale,indexed_at FROM collections ORDER BY volume DESC NULLS LAST'));
+    `SELECT id,name,interface,supply,floor,listed,holders,volume,volume_usd,sales,last_sale,indexed_at,
+       (SELECT min(token) FROM owners o WHERE o.cid=c.id) first_token,
+       (SELECT thumb FROM media m WHERE m.cid=c.id AND m.thumb IS NOT NULL LIMIT 1) cover
+     FROM collections c ORDER BY volume DESC NULLS LAST`));
   if (what === 'collection' && id) {
     if (!sub) {
-      const c = await db.prepare('SELECT * FROM collections WHERE id=?').bind(id).first();
+      const c = await db.prepare(`SELECT *, (SELECT min(token) FROM owners o WHERE o.cid=c.id) first_token,
+        (SELECT thumb FROM media m WHERE m.cid=c.id AND m.thumb IS NOT NULL LIMIT 1) cover FROM collections c WHERE id=?`).bind(id).first();
       if (!c) return json({ error: 'not found' }, 404);
       const primary = await db.prepare('SELECT count(*) n, sum(price) volume FROM primary_sales WHERE cid=?').bind(id).first();
       return json({ ...c, primary });
     }
     if (sub === 'holders') return json(await all(
       'SELECT account, max(principal) principal, count(*) tokens FROM owners WHERE cid=? GROUP BY account ORDER BY tokens DESC LIMIT ? OFFSET ?', id, limit, offset));
-    if (sub === 'sales') return json(await all('SELECT token,t,price,price_usd,buyer,seller FROM sales WHERE cid=? ORDER BY t DESC LIMIT ? OFFSET ?', id, limit, offset));
-    if (sub === 'listings') return json(await all('SELECT token,price,price_usd,seller FROM listings WHERE cid=? ORDER BY price LIMIT ? OFFSET ?', id, limit, offset));
-    if (sub === 'snapshot') return json(await all('SELECT token,account,principal FROM owners WHERE cid=? ORDER BY token LIMIT ? OFFSET ?', id, limit, offset));
+    if (sub === 'sales') return json(await all('SELECT x.token,t,price,price_usd,buyer,seller,m.thumb,m.url media FROM sales x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=? ORDER BY t DESC LIMIT ? OFFSET ?', id, limit, offset));
+    if (sub === 'listings') return json(await all('SELECT x.token,price,price_usd,seller,m.thumb,m.url media FROM listings x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=? ORDER BY price LIMIT ? OFFSET ?', id, limit, offset));
+    if (sub === 'snapshot') return json(await all('SELECT x.token,account,principal,m.thumb,m.url media FROM owners x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=? ORDER BY x.token LIMIT ? OFFSET ?', id, limit, offset));
     if (sub === 'floor') return json((await all('SELECT t,c FROM floor_history WHERE cid=? ORDER BY t', id)).map((r: any) => [r.t, r.c]));
   }
   if (what === 'wallet' && id) {
     // Principal oder Account-ID. Beim Principal auch die Account-ID des Standard-Subaccounts suchen.
     const acc = isPrincipal(id) ? accountId(id) : id.toLowerCase();
-    const tokens = await all(`SELECT o.cid, o.token, c.name, c.floor FROM owners o JOIN collections c ON c.id=o.cid
-      WHERE o.account IN (?1, ?2) OR o.principal=?1 ORDER BY c.floor DESC NULLS LAST, o.cid, o.token LIMIT 5000`, id, acc);
+    const tokens = await all(`SELECT o.cid, o.token, c.name, c.floor, m.thumb, m.url media FROM owners o JOIN collections c ON c.id=o.cid
+      LEFT JOIN media m ON m.cid=o.cid AND m.token=o.token WHERE o.account IN (?1, ?2) OR o.principal=?1 ORDER BY c.floor DESC NULLS LAST, o.cid, o.token LIMIT 5000`, id, acc);
     const activity = await all(`SELECT s.cid, c.name, s.token, s.t, s.price, CASE WHEN s.buyer IN (?1,?2) THEN 'kauf' ELSE 'verkauf' END kind
       FROM sales s JOIN collections c ON c.id=s.cid WHERE s.buyer IN (?1,?2) OR s.seller IN (?1,?2) ORDER BY s.t DESC LIMIT 500`, id, acc);
     return json({ query: id, account: acc, tokens, activity });

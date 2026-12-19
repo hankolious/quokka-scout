@@ -11,8 +11,19 @@ import { inserts, q } from './src/lib.ts';
 type Id = { id: string } | undefined;
 export type Parts = {
   meta?: { canisterId: string; name?: string; alias?: string; interface?: string };
-  summary?: any; market?: any; transactions?: any[]; saleTransactions?: any[]; registry?: any[]; listings?: any[]; chart?: any[][];
+  summary?: any; market?: any; transactions?: any[]; saleTransactions?: any[]; registry?: any[]; listings?: any[]; chart?: any[][]; resources?: any[];
 };
+
+const VIDEO = /\.(mp4|webm|mov)(\?|$)/i;
+// nftGeek-Ressourcen in (thumb, url). thumb ist immer ein Bild, url darf Video oder 3D sein.
+// Die Form {canisterId} fehlt bewusst: diese Canister liefern heute 503 (gemessen 19.12.2026).
+export function mediaRow(r: any): [string | null, string | null] | null {
+  const img = (u?: string) => (u && !VIDEO.test(u) && !/\.glb(\?|$)/i.test(u) ? u : null);
+  if (r.thumb || r.image || r.url) return [img(r.thumb) ?? img(r.image) ?? img(r.url), r.url ?? r.image ?? null];
+  if (r.filePath) return [r.fileType === 'image' ? r.filePath : null, r.filePath];
+  if (r.photoLink || r.videoLink) return [img(r.photoLink), r.videoLink ?? r.photoLink];
+  return null;
+}
 
 // Alle Anweisungen für eine Sammlung.
 export function collectionSql(cid: string, p: Parts): string[] {
@@ -35,6 +46,8 @@ export function collectionSql(cid: string, p: Parts): string[] {
     (p.registry ?? []).flatMap(r => (r.tokenIds ?? []).map((tok: number) => [cid, tok, id(r.uniqueIdentifier), id(r.principal)]))));
   sql.push(...inserts('INSERT OR REPLACE INTO listings (cid,token,price,price_usd,seller,t)',
     (p.listings ?? []).map(l => [cid, l.tokenId, l.price, l.priceUsd, id(l.uniqueIdentifier), l.timeMillis])));
+  sql.push(`DELETE FROM media WHERE cid=${q(cid)};`, ...inserts('INSERT OR REPLACE INTO media (cid,token,thumb,url)',
+    (p.resources ?? []).flatMap(r => { const m = mediaRow(r.resources ?? {}); return m ? [[cid, r.tokenId, ...m]] : []; })));
   sql.push(...inserts('INSERT OR REPLACE INTO floor_history (cid,t,o,h,l,c)', (p.chart ?? []).map(r => [cid, r[0], r[1], r[2], r[3], r[4]])));
   return sql;
 }
@@ -47,6 +60,7 @@ export function readCollection(dir: string, meta?: Parts['meta']): Parts {
     meta, summary: f('collectionSummaries')?.collectionSummary, market: f('marketCollectionSummaries')?.marketCollectionSummary,
     transactions: f('collection-transactions')?.transactions, saleTransactions: f('collection-saleTransactions')?.saleTransactions,
     registry: f('collection-registry')?.registry, listings: f('collection-listings')?.listings, chart: f('chart-collection-floorPrice')?.chart,
+    resources: f('collection-resources')?.resources,
   };
 }
 
