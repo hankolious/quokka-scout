@@ -1,5 +1,6 @@
 // Quokka Scout Frontend: Hash-Routing, Tabellen mit Sortierung und CSV, Bilder direkt aus den Sammlungs-Canistern.
 import { t, lang, setLang, locale, SPRACHEN } from './i18n.js';
+import { nr } from './nummer.js';
 const API = window.SCOUT_API ?? '/api'; // im Asset-Canister später auf die Worker-Adresse setzen
 const app = document.getElementById('app');
 const get = async p => { const r = await fetch(API + p); if (!r.ok) throw new Error(`${r.status} ${p}`); return r.json(); };
@@ -176,7 +177,7 @@ async function sammlung(id, reiter = 'uebersicht') {
     return;
   }
   const alles = sub => () => get(`/collection/${id}/${sub}?limit=50000`);
-  const token = r => `<a class="name" href="#/t/${c.id}/${r.token}">${pic(c, r.token, r)}#${r.token}</a>`;
+  const token = r => `<a class="name" href="#/t/${c.id}/${r.token}">${pic(c, r.token, r)}#${nr(c.id, r.token)}</a>`;
   if (reiter === 'halter') {
     const rows = await get(`/collection/${id}/holders?limit=50000`);
     tabelle(tb, { rows, name: `${c.alias ?? id}-halter`, filter: r => r.account + ' ' + (r.principal ?? ''), cols: [
@@ -187,7 +188,7 @@ async function sammlung(id, reiter = 'uebersicht') {
     ] });
   } else if (reiter === 'verkaeufe') {
     const rows = await get(`/collection/${id}/sales?limit=2000`);
-    tabelle(tb, { rows, name: `${c.alias ?? id}-verkaeufe`, loadAll: alles('sales'), filter: r => `${r.token} ${r.buyer} ${r.seller}`, cols: [
+    tabelle(tb, { rows, name: `${c.alias ?? id}-verkaeufe`, loadAll: alles('sales'), filter: r => `${nr(id, r.token)} ${r.buyer} ${r.seller}`, cols: [
       { label: 'Token', key: 'token', html: token },
       { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
       { label: 'Preis USD', key: 'price_usd', num: 1, html: r => usd(r.price_usd), csv: r => r.price_usd == null ? '' : r.price_usd / 1e4 },
@@ -197,7 +198,7 @@ async function sammlung(id, reiter = 'uebersicht') {
     ] });
   } else if (reiter === 'listings') {
     const rows = await get(`/collection/${id}/listings?limit=50000`);
-    tabelle(tb, { rows, name: `${c.alias ?? id}-listings`, filter: r => `${r.token} ${r.seller}`, cols: [
+    tabelle(tb, { rows, name: `${c.alias ?? id}-listings`, filter: r => `${nr(id, r.token)} ${r.seller}`, cols: [
       { label: 'Token', key: 'token', html: token },
       { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
       { label: 'Verkäufer', key: 'seller', html: r => wallet(r.seller) },
@@ -205,15 +206,15 @@ async function sammlung(id, reiter = 'uebersicht') {
   } else if (reiter === 'nfts') {
     const rows = await get(`/collection/${id}/nfts?limit=50000`);
     let n = 120;
-    const draw = () => { tb.innerHTML = `<div class="raster">${rows.slice(0, n).map(r => `<a class="karte" href="#/t/${c.id}/${r.token}">${pic(c, r.token, r, `${c.name} #${r.token}`)}
-      <div>#${r.token}${r.price ? ` · <b>${icp(r.price)} ICP</b>` : ''}</div></a>`).join('')}</div>${rows.length > n ? `<button class="mehr">${t('Mehr zeigen')}</button>` : ''}`;
+    const draw = () => { tb.innerHTML = `<div class="raster">${rows.slice(0, n).map(r => `<a class="karte" href="#/t/${c.id}/${r.token}">${pic(c, r.token, r, `${c.name} #${nr(c.id, r.token)}`)}
+      <div>#${nr(c.id, r.token)}${r.price ? ` · <b>${icp(r.price)} ICP</b>` : ''}</div></a>`).join('')}</div>${rows.length > n ? `<button class="mehr">${t('Mehr zeigen')}</button>` : ''}`;
       tb.querySelector('.mehr')?.addEventListener('click', () => { n += 240; draw(); }); };
     draw();
   } else if (reiter === 'erstverkaeufe') {
     const rows = await get(`/collection/${id}/primary?limit=50000`);
     tabelle(tb, { rows, name: `${c.alias ?? id}-erstverkaeufe`, filter: r => `${r.buyer} ${r.tokens}`, cols: [
       { label: 'Zeit', key: 't', html: r => datum(r.t), csv: r => new Date(r.t).toISOString() },
-      { label: 'Token', key: 'tokens', html: r => JSON.parse(r.tokens || '[]').map(x => `<a href="#/t/${c.id}/${x}">#${x}</a>`).join(' ') },
+      { label: 'Token', key: 'tokens', html: r => JSON.parse(r.tokens || '[]').map(x => `<a href="#/t/${c.id}/${x}">#${nr(c.id, x)}</a>`).join(' ') },
       { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price == null ? '' : r.price / 1e8 },
       { label: 'Preis USD', key: 'price_usd', num: 1, html: r => usd(r.price_usd), csv: r => r.price_usd == null ? '' : r.price_usd / 1e4 },
       { label: 'Käufer', key: 'buyer', html: r => wallet(r.buyer) },
@@ -221,7 +222,7 @@ async function sammlung(id, reiter = 'uebersicht') {
   } else {
     const rows = await get(`/collection/${id}/snapshot?limit=50000`);
     tb.insertAdjacentHTML('beforebegin', `<p class="dim">${t('Besitzer jedes Tokens, Stand {0}.', datum(c.indexed_at) === '–' ? t('nftGeek-Abzug 19.12.2026') : datum(c.indexed_at))}</p>`);
-    tabelle(tb, { rows, name: `${c.alias ?? id}-snapshot-${new Date().toISOString().slice(0, 10)}`, filter: r => `${r.token} ${r.account} ${r.principal ?? ''}`, cols: [
+    tabelle(tb, { rows, name: `${c.alias ?? id}-snapshot-${new Date().toISOString().slice(0, 10)}`, filter: r => `${nr(id, r.token)} ${r.account} ${r.principal ?? ''}`, cols: [
       { label: 'Token', key: 'token', html: token },
       { label: 'Account-ID', key: 'account', html: r => wallet(r.account) },
       { label: 'Principal', key: 'principal', html: r => wallet(r.principal) },
@@ -252,20 +253,20 @@ async function portfolio(id, reiter = 'nfts') {
     gruppen.sort((a, b) => (b[0].floor ?? 0) * b.length - (a[0].floor ?? 0) * a.length);
     el.innerHTML = `<div class="leiste"><button id="pcsv">CSV</button></div>` + (gruppen.map(g => { const c = { id: g[0].cid, interface: g[0].interface };
       return `<section class="gruppe"><h2><a href="#/c/${c.id}">${esc(g[0].name)}</a> <span class="dim">${t('{0} Stück · Floor {1} · {2} ICP', num(g.length), icp(g[0].floor), icp((g[0].floor ?? 0) * g.length))}</span></h2>
-        <div class="raster">${g.slice(0, 60).map(t => `<a class="karte" href="#/t/${t.cid}/${t.token}">${pic(c, t.token, t, `${t.name} #${t.token}`)}<div>#${t.token}</div></a>`).join('')}</div>
+        <div class="raster">${g.slice(0, 60).map(t => `<a class="karte" href="#/t/${t.cid}/${t.token}">${pic(c, t.token, t, `${t.name} #${nr(t.cid, t.token)}`)}<div>#${nr(t.cid, t.token)}</div></a>`).join('')}</div>
         ${g.length > 60 ? `<p class="dim">${t('{0} weitere im CSV und auf der {1}.', num(g.length - 60), `<a href="#/c/${c.id}/snapshot">${t('Sammlungsseite')}</a>`)}</p>` : ''}</section>`; }).join('') || `<p class="dim">${t('Keine NFTs gefunden.')}</p>`);
     el.querySelector('#pcsv').onclick = () => csv('portfolio-' + kurz(id), [{ label: 'Sammlung', key: 'name' }, { label: 'Canister', key: 'cid' }, { label: 'Token', key: 'token' }, { label: 'Floor ICP', key: 'floor', csv: r => r.floor == null ? '' : r.floor / 1e8 }], w.tokens);
   } else if (reiter === 'aktivitaet') {
     tabelle(el, { rows: w.activity, name: 'aktivitaet-' + kurz(id), filter: r => r.name, cols: [
       { label: 'Art', key: 'kind', html: r => `<span class="${r.kind === 'Kauf' ? 'ab' : 'auf'}">${t(r.kind)}</span>` },
-      { label: 'NFT', key: 'name', html: r => `<a class="name" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}${esc(r.name)} #${r.token}</a>` },
+      { label: 'NFT', key: 'name', html: r => `<a class="name" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}${esc(r.name)} #${nr(r.cid, r.token)}</a>` },
       { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
       { label: 'Zeit', key: 't', html: r => datum(r.t), csv: r => new Date(r.t).toISOString() },
       { label: 'Gegenseite', key: 'seller', html: r => wallet(r.kind === 'Kauf' ? r.seller : r.buyer) },
     ] });
   } else if (reiter === 'listings') {
     tabelle(el, { rows: w.listed, name: 'listings-' + kurz(id), cols: [
-      { label: 'NFT', key: 'name', html: r => `<a class="name" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}${esc(r.name)} #${r.token}</a>` },
+      { label: 'NFT', key: 'name', html: r => `<a class="name" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}${esc(r.name)} #${nr(r.cid, r.token)}</a>` },
       { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
       { label: 'Floor', key: 'floor', num: 1, html: r => icp(r.floor), csv: r => r.floor == null ? '' : r.floor / 1e8 },
     ] });
@@ -286,7 +287,7 @@ async function portfolio(id, reiter = 'nfts') {
   } else if (reiter === 'erstkaeufe') {
     tabelle(el, { rows: w.primary, name: 'erstkaeufe-' + kurz(id), filter: r => r.name, cols: [
       { label: 'Sammlung', key: 'name', html: r => `<a href="#/c/${r.cid}">${esc(r.name)}</a>` },
-      { label: 'Token', key: 'tokens', html: r => JSON.parse(r.tokens || '[]').map(x => `<a href="#/t/${r.cid}/${x}">#${x}</a>`).join(' ') },
+      { label: 'Token', key: 'tokens', html: r => JSON.parse(r.tokens || '[]').map(x => `<a href="#/t/${r.cid}/${x}">#${nr(r.cid, x)}</a>`).join(' ') },
       { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price == null ? '' : r.price / 1e8 },
       { label: 'Zeit', key: 't', html: r => datum(r.t), csv: r => new Date(r.t).toISOString() },
     ] });
@@ -305,10 +306,10 @@ async function portfolio(id, reiter = 'nfts') {
 
 async function nft(cid, token) {
   const d = await get(`/token/${cid}/${token}`), c = d.collection;
-  document.title = `${c.name} #${token} | Quokka Scout`;
+  document.title = `${c.name} #${nr(c.id, token)} | Quokka Scout`;
   const owner = d.owner?.principal ?? d.owner?.account;
-  app.innerHTML = `<div class="nft"><div class="gross">${pic(c, Number(token), d, `${c.name} #${token}`, true)}</div>
-    <div><p><a href="#/c/${c.id}">${esc(c.name)}</a></p><h1>#${token}</h1>
+  app.innerHTML = `<div class="nft"><div class="gross">${pic(c, Number(token), d, `${c.name} #${nr(c.id, token)}`, true)}</div>
+    <div><p><a href="#/c/${c.id}">${esc(c.name)}</a></p><h1>#${nr(c.id, token)}</h1>
       ${zahlen([['Besitzer', owner ? wallet(owner) : '–'], ['Gelistet für', d.listing ? icp(d.listing.price) + ' ICP' : t('nicht gelistet')],
         ['Floor der Sammlung', icp(c.floor) + ' ICP'], ['Letzter Verkauf', d.history[0] ? icp(d.history[0].price) + ' ICP' : '–'], ['Verkäufe', num(d.history.length)]])}
       ${c.interface === 'EXT' ? `<p class="dim mono">${t('Token-ID {0}', tid(c.id, Number(token)))}</p>` : ''}
@@ -326,8 +327,8 @@ async function nft(cid, token) {
 // --- Markt-Dashboard ---
 const zeit = ms => { const s = (Date.now() - ms) / 1000; return s < 3600 ? t('vor {0} min', Math.max(1, Math.round(s / 60))) : s < 86400 ? t('vor {0} h', Math.round(s / 3600)) : s < 86400 * 30 ? t('vor {0} T', Math.round(s / 86400)) : datum(ms); };
 const zahlen = list => `<div class="zahlen">${list.map(([k, v]) => `<div class="zahl"><span>${t(k)}</span><b>${v}</b></div>`).join('')}</div>`;
-const karte = r => `<a class="karte" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r, `${r.name} #${r.token}`)}
-  <div><b>${icp(r.price)} ICP</b> <span class="dim">${usd(r.price_usd)}</span><br>${esc(r.name)} #${r.token}<br><span class="dim">${zeit(r.t)}</span></div></a>`;
+const karte = r => `<a class="karte" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r, `${r.name} #${nr(r.cid, r.token)}`)}
+  <div><b>${icp(r.price)} ICP</b> <span class="dim">${usd(r.price_usd)}</span><br>${esc(r.name)} #${nr(r.cid, r.token)}<br><span class="dim">${zeit(r.t)}</span></div></a>`;
 // Live-Feed: ein Ereignis je Zeile, Texte wie bei nftGeek.
 const uhr = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 const was = r => r.kind === 'sold' ? `<span class="auf">●</span> ${t('Verkauft für {0} ICP', icp(r.price))}`
@@ -337,7 +338,7 @@ const was = r => r.kind === 'sold' ? `<span class="auf">●</span> ${t('Verkauft
   : r.kind === 'removed' ? `<span class="dim">✕</span> ${t('Listing zurückgezogen')}`
   : `<span class="${r.price < r.old ? 'ab' : 'auf'}">${r.price < r.old ? '↓' : '↑'}</span> ${t(r.price < r.old ? 'Floor runter! Neuer Floor: {0} ICP' : 'Floor rauf! Neuer Floor: {0} ICP', icp(r.price))} ${prozent(r.price, r.old)}`;
 const ereignis = r => `<li><a href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}</a>
-  <div><span class="dim">${Date.now() - r.t < 864e5 ? uhr(r.t) : zeit(r.t)}</span> <a href="#/c/${r.cid}">${esc(r.name)}</a> #${r.token}<br>${was(r)}</div></li>`;
+  <div><span class="dim">${Date.now() - r.t < 864e5 ? uhr(r.t) : zeit(r.t)}</span> <a href="#/c/${r.cid}">${esc(r.name)}</a> #${nr(r.cid, r.token)}<br>${was(r)}</div></li>`;
 // Läuft nur, solange die Seite offen ist, die das Element enthält.
 function liveNeu(el, url, filter = () => true) {
   const id = setInterval(async () => { if (!el.isConnected) return clearInterval(id); el.innerHTML = (await get(url)).filter(filter).map(ereignis).join(''); }, 30_000);
