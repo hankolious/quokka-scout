@@ -25,15 +25,17 @@ console.log('Startseite: Bilder geladen', await imgsOk());
 await page.screenshot({ path: `${out}/1-start.png` });
 
 // EXT-Token-ID im Browser gleich wie im Worker (Poked Bots #2104)
-await page.goto(B + '#/c/bzsui-sqaaa-aaaah-qce2a-cai/verkaeufe');
+await page.goto(B + '#/c/bzsui-sqaaa-aaaah-qce2a-cai');
 await page.waitForSelector('svg.chart path.linie');
+await page.waitForSelector('#top .karte');
+await page.locator('#chart').screenshot({ path: `${out}/2b-chart.png` });
+await page.goto(B + '#/c/bzsui-sqaaa-aaaah-qce2a-cai/verkaeufe');
 await page.waitForSelector('tbody tr td img');
 const src = await page.evaluate(() => [...document.querySelectorAll('tbody img')].map((i: any) => i.getAttribute('src')).find(s => s.includes('ej3pw')));
 assert.ok(src?.includes('tokenid=ej3pw-sqkor-uwiaa-aaaaa-b4arg-qaqca-aaba4-a'), 'tid im Browser');
 await waitImg();
 console.log('Sammlung: Bilder geladen', await imgsOk());
 await page.screenshot({ path: `${out}/2-sammlung.png`, fullPage: false });
-await page.locator('#chart').screenshot({ path: `${out}/2b-chart.png` });
 await page.evaluate(() => document.querySelector('#t')!.scrollIntoView());
 await page.screenshot({ path: `${out}/3-verkaeufe.png` });
 

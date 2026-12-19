@@ -243,6 +243,29 @@ async function api(req: Request, env: Env): Promise<Response> {
     if (sub === 'listings') return json(await all('SELECT x.token,price,price_usd,seller,m.thumb,m.url media FROM listings x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=? ORDER BY price LIMIT ? OFFSET ?', id, limit, offset));
     if (sub === 'snapshot') return json(await all('SELECT x.token,account,principal,m.thumb,m.url media FROM owners x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=? ORDER BY x.token LIMIT ? OFFSET ?', id, limit, offset));
     if (sub === 'floor') return json((await all('SELECT t,c FROM floor_history WHERE cid=? ORDER BY t', id)).map((r: any) => [r.t, r.c]));
+    if (sub === 'primary') return json(await all('SELECT t,price,price_usd,buyer,seller,tokens FROM primary_sales WHERE cid=? ORDER BY t DESC LIMIT ? OFFSET ?', id, limit, offset));
+    if (sub === 'nfts') return json(await all(`SELECT o.token, o.account, o.principal, l.price, m.thumb, m.url media FROM owners o
+      LEFT JOIN listings l ON l.cid=o.cid AND l.token=o.token LEFT JOIN media m ON m.cid=o.cid AND m.token=o.token
+      WHERE o.cid=? ORDER BY l.price IS NULL, l.price, o.token LIMIT ? OFFSET ?`, id, limit, offset));
+    if (sub === 'stats') {
+      // Tagesreihen: Verkäufe aus sales, Halter/Listings aus dem Archiv-Verlauf plus den Indexer-Läufen (letzter Wert je Tag).
+      const S = 'SELECT x.token,t,price,price_usd,buyer,seller,m.thumb,m.url media FROM sales x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=?';
+      const [daily, charts, hist, top, low] = await Promise.all([
+        all('SELECT t / 86400000 * 86400000 day, count(*) n, sum(price) volume FROM sales WHERE cid=? GROUP BY day ORDER BY day', id),
+        all('SELECT kind, day, v FROM charts WHERE id=? ORDER BY day', id),
+        all(`SELECT t / 86400000 * 86400000 day, holders, listed, sellers FROM stats_history h WHERE cid=?1
+          AND t = (SELECT max(t) FROM stats_history g WHERE g.cid=?1 AND g.t / 86400000 = h.t / 86400000) ORDER BY day`, id),
+        all(`${S} ORDER BY price DESC LIMIT 10`, id),
+        all(`${S} AND price > 0 ORDER BY price ASC LIMIT 10`, id),
+      ]);
+      const reihe = (kind: string) => {
+        const m = new Map<number, number>();
+        for (const r of charts as any[]) if (r.kind === kind) m.set(r.day, r.v);
+        for (const r of hist as any[]) if (r[kind] != null) m.set(r.day, r[kind]);
+        return [...m].sort((a, b) => a[0] - b[0]);
+      };
+      return json({ daily: (daily as any[]).map(r => [r.day, r.n, r.volume]), holders: reihe('holders'), listed: reihe('listed'), sellers: reihe('sellers'), top, low });
+    }
   }
   if (what === 'token' && id && /^\d+$/.test(sub ?? '')) {
     const t = Number(sub);
@@ -255,6 +278,19 @@ async function api(req: Request, env: Env): Promise<Response> {
     ]);
     if (!c) return json({ error: 'not found' }, 404);
     return json({ collection: c, token: t, owner, listing, ...(media ?? {}), history });
+  }
+  if (what === 'snapshot') {
+    // Halter über mehrere Sammlungen (z. B. für Airdrops): je Konto die Anzahl je Sammlung.
+    const ids = (url.searchParams.get('ids') ?? '').split(',').filter(isPrincipal).slice(0, 20);
+    if (!ids.length) return json({ error: 'ids' }, 400);
+    const rows = await all(`SELECT account, max(principal) principal, cid, count(*) n FROM owners WHERE cid IN (${ids.map(() => '?').join(',')})
+      GROUP BY account, cid`, ...ids);
+    const m = new Map<string, any>();
+    for (const r of rows as any[]) {
+      const x = m.get(r.account) ?? { account: r.account, principal: r.principal, total: 0, per: {} };
+      x.per[r.cid] = r.n; x.total += r.n; x.principal ??= r.principal; m.set(r.account, x);
+    }
+    return json([...m.values()].sort((a, b) => b.total - a.total));
   }
   if (what === 'wallet' && id) {
     // Principal oder Account-ID. Beim Principal auch die Account-ID des Standard-Subaccounts suchen.
@@ -269,7 +305,7 @@ async function api(req: Request, env: Env): Promise<Response> {
       return res;
     }
     const W = '(?1, ?2)';
-    const [tokens, activity, bought, sold, listed] = await Promise.all([
+    const [tokens, activity, bought, sold, listed, primary] = await Promise.all([
       all(`SELECT o.cid, o.token, c.name, c.interface, c.floor, m.thumb, m.url media FROM owners o JOIN collections c ON c.id=o.cid
         LEFT JOIN media m ON m.cid=o.cid AND m.token=o.token WHERE o.account IN ${W} OR o.principal=?1 ORDER BY c.floor DESC NULLS LAST, o.cid, o.token LIMIT 5000`, id, acc),
       all(`SELECT s.cid, c.name, c.interface, s.token, s.t, s.price, s.price_usd, s.buyer, s.seller, CASE WHEN s.buyer IN ${W} THEN 'Kauf' ELSE 'Verkauf' END kind
@@ -278,8 +314,10 @@ async function api(req: Request, env: Env): Promise<Response> {
       db.prepare(`SELECT count(*) n, sum(price) volume, sum(price_usd) volume_usd FROM sales WHERE seller IN ${W}`).bind(id, acc).first(),
       all(`SELECT l.cid, c.name, c.interface, l.token, l.price, c.floor, m.thumb, m.url media FROM listings l JOIN collections c ON c.id=l.cid
         LEFT JOIN media m ON m.cid=l.cid AND m.token=l.token WHERE l.seller IN ${W} ORDER BY l.price DESC LIMIT 2000`, id, acc),
+      all(`SELECT p.cid, c.name, c.interface, p.t, p.price, p.price_usd, p.seller, p.tokens FROM primary_sales p JOIN collections c ON c.id=p.cid
+        WHERE p.buyer IN ${W} ORDER BY p.t DESC LIMIT 2000`, id, acc),
     ]);
-    return json({ query: id, principal, account: acc, tokens, activity, bought, sold, listed });
+    return json({ query: id, principal, account: acc, tokens, activity, bought, sold, listed, primary });
   }
   return json({ error: 'not found' }, 404);
 }
