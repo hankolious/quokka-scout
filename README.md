@@ -1,0 +1,55 @@
+# Quokka Scout
+
+NFT-Übersicht für den Internet Computer: Sammlungen mit Floor, Volumen und Verkäufen, Halter, Listings, Verkaufshistorie,
+Floor-Verlauf, Portfolio je Wallet, Halter-Snapshot und CSV-Export. Nachfolger für den NFT-Teil von nftGeek (Abschaltung 31.12.2026).
+
+Läuft nur lokal. Kein Deploy ohne Hanks Freigabe.
+
+## Aufbau
+
+| Teil | Datei | Läuft auf |
+|---|---|---|
+| Datenbank | `schema.sql` | D1 (lokal: `.wrangler/state`) |
+| Import nftGeek-Abzug | `import.ts` | Node, schreibt per `wrangler d1 execute --local` |
+| Indexer und API | `src/worker.ts`, Logik in `src/lib.ts` | Cloudflare Worker, Cron alle 10 Minuten |
+| Frontend | `public/` (eine Seite, kein Build) | Worker-Assets lokal, später Asset-Canister |
+
+Bilder kommen direkt aus den Sammlungs-Canistern (`<canister>.raw.icp0.io/?tokenid=...&type=thumbnail`). Wir speichern keine Bilder.
+
+## Starten
+
+```
+cd ~/Developer/quokka-nft/explorer
+npm install
+# Archiv holen (gitignored), dann importieren, ca. 75 s
+rsync -a mac2:Developer/quokka-nft-archiv/archiv/ ../archiv/
+npm run import
+npx wrangler dev --test-scheduled --port 8790 --var ADMIN_TOKEN:lokal
+```
+
+Dann http://localhost:8790 öffnen.
+
+| Was | Befehl |
+|---|---|
+| Tests (Import, Parser, Floor, Account-ID) | `npm test` |
+| Browser-Prüfung bei Handybreite, braucht laufenden Server | `npm run browser -- <ordner für screenshots>` |
+| Cron einmal auslösen | `curl "localhost:8790/__scheduled?cron=*/10+*+*+*+*"` |
+| Eine Sammlung sofort indexieren | `curl -X POST -H "authorization: Bearer lokal" "localhost:8790/api/admin/index?cid=<canister>"` |
+| Neue Sammlung aufnehmen (EXT oder ICRC7) | `curl -X POST -H "authorization: Bearer lokal" "localhost:8790/api/admin/add?cid=<canister>&interface=ICRC7&name=Name"` |
+
+Ohne `ADMIN_TOKEN` sind die Admin-Routen gesperrt.
+
+## API (GET)
+
+`/api/collections`, `/api/collection/<id>`, `/api/collection/<id>/holders|sales|listings|snapshot|floor`
+(`?limit=` bis 50.000, `?offset=`), `/api/wallet/<principal oder account-id>`.
+
+Preise in e8s, USD in 1/10.000 $ wie im nftGeek-Abzug, Zeiten in ms.
+
+## Grenzen, Stand 19.12.2026
+
+- Verkäufe kommen aus `transactions()` der EXT-Canister. Verkäufe, die nur ein Marktplatz-Canister kennt, fehlen ab jetzt.
+- Neue Verkäufe haben keinen USD-Preis (keine Kursquelle eingebaut).
+- ICRC-7: Besitzer werden gelesen, Verkäufe und Listings nicht (der Standard hat keine). Bilder für ICRC-7 noch nicht.
+- ICPSWAP- und GIGA-Sammlungen (33) zeigen nur den Archivstand.
+- Halter-Snapshot ist der aktuelle Stand, keine Zeitreise.
