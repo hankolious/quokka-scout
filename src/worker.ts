@@ -278,10 +278,12 @@ async function api(req: Request, env: Env): Promise<Response> {
 
 export default {
   fetch: (req: Request, env: Env) => api(req, env).catch(e => json({ error: String(e) }, 500)),
-  // ponytail: feste Charge je Lauf, am längsten nicht indexierte zuerst. Bei vielen Sammlungen BATCH oder Takt anpassen.
+  // ponytail: feste Charge je Lauf. Zuerst Sammlungen ganz ohne Besitzerdaten (fehlen im Abzug, sonst fehlen deren NFTs
+  // in jedem Portfolio), dann die am längsten nicht indexierten. Bei vielen Sammlungen BATCH oder Takt anpassen.
   async scheduled(_: ScheduledController, env: Env) {
-    const { results } = await env.DB.prepare(
-      "SELECT id, interface FROM collections WHERE interface IN ('EXT','ICRC7') ORDER BY indexed_at NULLS FIRST LIMIT ?").bind(Number(env.BATCH) || 3).all<any>();
+    const { results } = await env.DB.prepare(`SELECT id, interface FROM collections c WHERE interface IN ('EXT','ICRC7')
+      ORDER BY (indexed_at IS NULL AND NOT EXISTS (SELECT 1 FROM owners o WHERE o.cid=c.id)) DESC, indexed_at NULLS FIRST LIMIT ?`)
+      .bind(Number(env.BATCH) || 3).all<any>();
     for (const c of results) console.log(c.id, JSON.stringify(await indexCollection(env, c.id, c.interface).catch(e => ({ error: String(e) }))));
   },
 };
