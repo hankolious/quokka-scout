@@ -131,7 +131,7 @@ async function sammlungsliste() {
   tabelle(app.querySelector('#t'), {
     rows, name: 'sammlungen', filter: r => r.name + ' ' + r.id,
     cols: [
-      { label: 'Sammlung', key: 'name', html: r => `<a class="name" href="#/c/${r.id}">${cover(r)}${esc(r.name)}</a>` },
+      { label: 'Sammlung', key: 'name', html: r => `${stern(r.id)}<a class="name" href="#/c/${r.id}">${cover(r)}${esc(r.name)}</a>` },
       { label: 'Floor', key: 'floor', num: 1, html: r => icp(r.floor), csv: r => r.floor == null ? '' : r.floor / 1e8 },
       { label: 'Volumen', key: 'volume', num: 1, html: r => icp(r.volume), csv: r => r.volume == null ? '' : r.volume / 1e8 },
       { label: 'Verkäufe', key: 'sales', num: 1, html: r => num(r.sales) },
@@ -148,7 +148,7 @@ async function sammlungsliste() {
 async function sammlung(id, reiter = 'uebersicht') {
   const c = await get('/collection/' + id);
   document.title = c.name + ' | Quokka Scout';
-  app.innerHTML = `<div class="kopf">${cover(c)}<div><h1>${esc(c.name)}</h1>
+  app.innerHTML = `<div class="kopf">${cover(c)}<div><h1>${esc(c.name)} ${stern(c.id)}</h1>
     <div class="mono dim">${c.id} · ${esc(c.interface)}</div>
     <div class="dim">${c.indexed_at ? t('Zuletzt abgefragt {0}', datum(c.indexed_at)) : t('Stand nftGeek-Abzug')}</div>${handeln(c.id)}</div></div>
     <div class="zahlen">
@@ -414,12 +414,14 @@ let feedArt = '';
 const SEITE = 20;
 async function feedseite() {
   document.title = t('Live-Feed') + ' | Quokka Scout';
-  const A = { '': 'Alle', sold: 'Verkäufe', listed: 'Gelistet', preis: 'Preisänderungen', removed: 'Zurückgezogen', floor: 'Floor' };
-  const passt = r => !feedArt || r.kind === feedArt || (feedArt === 'preis' && (r.kind === 'up' || r.kind === 'down'));
-  const rows = (await get('/live?limit=100')).filter(passt);
+  const A = { '': 'Alle', merk: 'Merkliste', sold: 'Verkäufe', listed: 'Gelistet', preis: 'Preisänderungen', removed: 'Zurückgezogen', floor: 'Floor' };
+  const passt = r => !feedArt || feedArt === 'merk' || r.kind === feedArt || (feedArt === 'preis' && (r.kind === 'up' || r.kind === 'down'));
+  const merkUrl = `&cids=${gemerkt().join(',')}&wallets=${meine().map(encodeURIComponent).join(',')}`;
+  const quelle = '/live?limit=100' + (feedArt === 'merk' ? merkUrl : '');
+  const rows = (await get(quelle)).filter(passt);
   app.innerHTML = `<h1>${t('Live-Feed')}</h1><p class="dim">${t('Die letzten 100 Verkäufe und Listing-Änderungen über alle Sammlungen, aktualisiert alle 30 Sekunden.')}</p>
     <div class="reiter" role="tablist">${Object.entries(A).map(([k, v]) => `<button role="tab" data-a="${k}" aria-selected="${k === feedArt}">${t(v)}</button>`).join('')}</div>
-    <ul class="liste" id="live">${rows.slice(0, SEITE).map(ereignis).join('').replaceAll('loading="lazy"', 'loading="eager"') || `<li class="dim">${t('Keine Einträge')}</li>`}</ul>
+    <ul class="liste" id="live">${rows.slice(0, SEITE).map(ereignis).join('').replaceAll('loading="lazy"', 'loading="eager"') || `<li class="dim">${t(feedArt === 'merk' ? 'Noch nichts gemerkt. Sammlungen mit ☆ merken, Wallets unter Portfolio hinzufügen.' : 'Keine Einträge')}</li>`}</ul>
     <button class="knopf mehr" ${rows.length > SEITE ? '' : 'hidden'}>${t('Mehr zeigen')}</button>`;
   app.querySelector('.reiter').onclick = e => { if (e.target.dataset.a != null) { feedArt = e.target.dataset.a; route(); } };
   const ul = app.querySelector('#live'), mehr = app.querySelector('.mehr');
@@ -442,7 +444,7 @@ async function feedseite() {
       await bilderFertig(neu);
     }
   })();
-  liveNeu(ul, '/live?limit=' + SEITE, passt);
+  liveNeu(ul, quelle.replace('limit=100', 'limit=' + SEITE), passt);
 }
 
 // --- Halter-Snapshot über mehrere Sammlungen (z. B. für Airdrops) ---
@@ -469,6 +471,16 @@ async function snapshotseite() {
 
 // --- Portfolio über mehrere Wallets, gespeichert nur im Browser ---
 const meine = () => JSON.parse(localStorage.getItem('wallets') ?? '[]');
+// Merkliste der Sammlungen, nur in diesem Browser. Stern-Knopf überall gleich, ein Klick-Handler für alle.
+const gemerkt = () => JSON.parse(localStorage.getItem('merkliste') ?? '[]');
+const stern = cid => `<button class="stern" data-stern="${cid}" aria-pressed="${gemerkt().includes(cid)}" title="${t('Merken')}">${gemerkt().includes(cid) ? '★' : '☆'}</button>`;
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-stern]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const id = b.dataset.stern, m = gemerkt(), an = !m.includes(id);
+  localStorage.setItem('merkliste', JSON.stringify(an ? [...m, id] : m.filter(x => x !== id)));
+  document.querySelectorAll(`[data-stern="${id}"]`).forEach(x => { x.textContent = an ? '★' : '☆'; x.setAttribute('aria-pressed', an); });
+});
 async function portfolioseite() {
   document.title = 'Portfolio | Quokka Scout';
   const ws = meine();

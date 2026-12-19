@@ -1,5 +1,7 @@
 // Übersetzungen: Schlüssel ist der deutsche Text, {0} {1} sind Platzhalter. Fehlt ein Eintrag, bleibt Deutsch stehen.
 const W = {
+  'Merkliste': ['Watchlist', 'Favoritos'], 'Merken': ['Watch', 'Seguir'],
+  'Noch nichts gemerkt. Sammlungen mit ☆ merken, Wallets unter Portfolio hinzufügen.': ['Nothing watched yet. Star collections with ☆, add wallets under Portfolio.', 'Aún no sigues nada. Marca colecciones con ☆ y añade wallets en Portfolio.'],
   'Auf DGDG handeln': ['Trade on DGDG', 'Comerciar en DGDG'],
   'Live-Feed': ['Live feed', 'Feed en vivo'],
   'Verkauft für {0} ICP': ['Sold for {0} ICP', 'Vendido por {0} ICP'],

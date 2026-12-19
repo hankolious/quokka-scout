@@ -180,3 +180,4 @@ h2.mit-leiste .leiste { margin: 0 0 0 auto; font-size: 14px; font-weight: 400; l
 .handeln { margin-top: 10px; display: inline-block; }
 .handeln-klein { font-size: 12px; white-space: nowrap; color: var(--berry-2); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; }
 .handeln-klein:hover { border-color: var(--berry-2); }
+.stern { background: none; border: 0; color: var(--berry-2); font-size: .8em; cursor: pointer; padding: 0 4px; vertical-align: middle; }

@@ -464,10 +464,20 @@ async function api(req: Request, env: Env): Promise<Response> {
     return json({ now, since, totals, period, top, low, buyers, sellers, collections });
   }
   // Live-Feed wie bei nftGeek: Verkäufe plus Listing-Ereignisse, neueste zuerst.
-  if (what === 'live') return json(await all(`SELECT e.*, c.name, c.interface, m.thumb, m.url media FROM (
-      SELECT cid, token, t, kind, price, old, NULL buyer FROM (SELECT * FROM events ORDER BY t DESC LIMIT ?1)
-      UNION ALL SELECT cid, token, t, 'sold', price, NULL, buyer FROM (SELECT * FROM sales ORDER BY t DESC LIMIT ?1)
+  if (what === 'live') {
+    // Optional nur Merkliste: cids (Sammlungen) und wallets (Principal oder Account-ID), je höchstens 50, geprüft und dann ins SQL.
+    const liste = (k: string) => (url.searchParams.get(k) ?? '').split(',').filter(Boolean).slice(0, 50);
+    const cids = liste('cids').filter(isPrincipal);
+    const ws = liste('wallets').flatMap(w => /^[0-9a-f]{64}$/i.test(w) ? [w.toLowerCase()] : isPrincipal(w) ? [w, accountId(w)] : []);
+    const filter = url.searchParams.has('cids') || url.searchParams.has('wallets');
+    const inn = (xs: string[]) => `(${xs.map(q).join(',') || 'NULL'})`;
+    const ev = filter ? `WHERE cid IN ${inn(cids)}` : '';
+    const sa = filter ? `WHERE cid IN ${inn(cids)} OR buyer IN ${inn(ws)} OR seller IN ${inn(ws)}` : '';
+    return json(await all(`SELECT e.*, c.name, c.interface, m.thumb, m.url media FROM (
+      SELECT cid, token, t, kind, price, old, NULL buyer, NULL seller FROM (SELECT * FROM events ${ev} ORDER BY t DESC LIMIT ?1)
+      UNION ALL SELECT cid, token, t, 'sold', price, NULL, buyer, seller FROM (SELECT * FROM sales ${sa} ORDER BY t DESC LIMIT ?1)
     ) e JOIN collections c ON c.id=e.cid LEFT JOIN media m ON m.cid=e.cid AND m.token=e.token ORDER BY e.t DESC LIMIT ?1`, Math.min(limit, 500)));
+  }
   if (what === 'feed') return json(await all(`SELECT s.cid, c.name, c.interface, s.token, s.t, s.price, s.price_usd, s.buyer, s.seller, m.thumb, m.url media
     FROM sales s JOIN collections c ON c.id=s.cid LEFT JOIN media m ON m.cid=s.cid AND m.token=s.token ORDER BY s.t DESC LIMIT ? OFFSET ?`, Math.min(limit, 1000), offset));
   if (what === 'daily') return json((await all(
