@@ -1,6 +1,7 @@
 // Quokka Scout Frontend: Hash-Routing, Tabellen mit Sortierung und CSV, Bilder direkt aus den Sammlungs-Canistern.
 import { t, lang, setLang, locale, SPRACHEN } from './i18n.js';
 import { nr } from './nummer.js';
+import { handeln } from './markt.js';
 const API = window.SCOUT_API ?? '/api'; // im Asset-Canister später auf die Worker-Adresse setzen
 const app = document.getElementById('app');
 const get = async p => { const r = await fetch(API + p); if (!r.ok) throw new Error(`${r.status} ${p}`); return r.json(); };
@@ -99,6 +100,7 @@ function tabelle(el, { cols, rows, name, loadAll, filter }) {
 
 // --- Floor-Verlauf als SVG ---
 function chart(el, pts, fmt = v => icp(v) + ' ICP') {
+  if (!el) return; // Seite schon gewechselt, bevor die Daten kamen
   const tage = { '30 T': 30, '1 J': 365, 'Alles': 1e9 };
   const draw = d => {
     const ab = Date.now() - d * 864e5, p = pts.filter(x => x[0] >= ab && x[1] > 0);
@@ -148,7 +150,7 @@ async function sammlung(id, reiter = 'uebersicht') {
   document.title = c.name + ' | Quokka Scout';
   app.innerHTML = `<div class="kopf">${cover(c)}<div><h1>${esc(c.name)}</h1>
     <div class="mono dim">${c.id} · ${esc(c.interface)}</div>
-    <div class="dim">${c.indexed_at ? t('Zuletzt abgefragt {0}', datum(c.indexed_at)) : t('Stand nftGeek-Abzug')}</div></div></div>
+    <div class="dim">${c.indexed_at ? t('Zuletzt abgefragt {0}', datum(c.indexed_at)) : t('Stand nftGeek-Abzug')}</div>${handeln(c.id)}</div></div>
     <div class="zahlen">
       ${[['Floor', icp(c.floor) + ' ICP'], ['Volumen', icp(c.volume) + ' ICP'], ['Volumen USD (bis Abzug)', usd(c.volume_usd)], ['Verkäufe', num(c.sales)],
         ['Halter', num(c.holders)], ['Gelistet', num(c.listed)], ['Stück', num(c.supply)], ['Erstverkäufe', num(c.primary?.n)],
@@ -309,7 +311,7 @@ async function nft(cid, token) {
   document.title = `${c.name} #${nr(c.id, token)} | Quokka Scout`;
   const owner = d.owner?.principal ?? d.owner?.account;
   app.innerHTML = `<div class="nft"><div class="gross">${pic(c, Number(token), d, `${c.name} #${nr(c.id, token)}`, true)}</div>
-    <div><p><a href="#/c/${c.id}">${esc(c.name)}</a></p><h1>#${nr(c.id, token)}</h1>
+    <div><p><a href="#/c/${c.id}">${esc(c.name)}</a></p><h1>#${nr(c.id, token)}</h1>${handeln(c.id)}
       ${zahlen([['Besitzer', owner ? wallet(owner) : '–'], ['Gelistet für', d.listing ? icp(d.listing.price) + ' ICP' : t('nicht gelistet')],
         ['Floor der Sammlung', icp(c.floor) + ' ICP'], ['Letzter Verkauf', d.history[0] ? icp(d.history[0].price) + ' ICP' : '–'], ['Verkäufe', num(d.history.length)]])}
       ${c.interface === 'EXT' ? `<p class="dim mono">${t('Token-ID {0}', tid(c.id, Number(token)))}</p>` : ''}
@@ -338,7 +340,7 @@ const was = r => r.kind === 'sold' ? `<span class="auf">●</span> ${t('Verkauft
   : r.kind === 'removed' ? `<span class="dim">✕</span> ${t('Listing zurückgezogen')}`
   : `<span class="${r.price < r.old ? 'ab' : 'auf'}">${r.price < r.old ? '↓' : '↑'}</span> ${t(r.price < r.old ? 'Floor runter! Neuer Floor: {0} ICP' : 'Floor rauf! Neuer Floor: {0} ICP', icp(r.price))} ${prozent(r.price, r.old)}`;
 const ereignis = r => `<li data-t="${r.t}"><a href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}</a>
-  <div><span class="dim">${Date.now() - r.t < 864e5 ? uhr(r.t) : zeit(r.t)}</span> <a href="#/c/${r.cid}">${esc(r.name)}</a> #${nr(r.cid, r.token)}<br>${was(r)}</div></li>`;
+  <div><span class="dim">${Date.now() - r.t < 864e5 ? uhr(r.t) : zeit(r.t)}</span> <a href="#/c/${r.cid}">${esc(r.name)}</a> #${nr(r.cid, r.token)}<br>${was(r)}</div>${handeln(r.cid, true)}</li>`;
 // Läuft nur, solange die Seite offen ist, die das Element enthält.
 // Neue Einträge oben einfügen statt alles neu zu zeichnen, so laden die vorhandenen Bilder nicht nochmal. max kürzt die Liste.
 function liveNeu(el, url, filter = () => true, max = 0) {
@@ -414,8 +416,8 @@ async function feedseite() {
   document.title = t('Live-Feed') + ' | Quokka Scout';
   const A = { '': 'Alle', sold: 'Verkäufe', listed: 'Gelistet', preis: 'Preisänderungen', removed: 'Zurückgezogen', floor: 'Floor' };
   const passt = r => !feedArt || r.kind === feedArt || (feedArt === 'preis' && (r.kind === 'up' || r.kind === 'down'));
-  const rows = (await get('/live?limit=500')).filter(passt);
-  app.innerHTML = `<h1>${t('Live-Feed')}</h1><p class="dim">${t('Verkäufe und Listing-Änderungen über alle Sammlungen, aktualisiert alle 30 Sekunden.')}</p>
+  const rows = (await get('/live?limit=100')).filter(passt);
+  app.innerHTML = `<h1>${t('Live-Feed')}</h1><p class="dim">${t('Die letzten 100 Verkäufe und Listing-Änderungen über alle Sammlungen, aktualisiert alle 30 Sekunden.')}</p>
     <div class="reiter" role="tablist">${Object.entries(A).map(([k, v]) => `<button role="tab" data-a="${k}" aria-selected="${k === feedArt}">${t(v)}</button>`).join('')}</div>
     <ul class="liste" id="live">${rows.slice(0, SEITE).map(ereignis).join('').replaceAll('loading="lazy"', 'loading="eager"') || `<li class="dim">${t('Keine Einträge')}</li>`}</ul>
     <button class="knopf mehr" ${rows.length > SEITE ? '' : 'hidden'}>${t('Mehr zeigen')}</button>`;

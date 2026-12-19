@@ -1,5 +1,6 @@
 // Übersetzungen: Schlüssel ist der deutsche Text, {0} {1} sind Platzhalter. Fehlt ein Eintrag, bleibt Deutsch stehen.
 const W = {
+  'Auf DGDG handeln': ['Trade on DGDG', 'Comerciar en DGDG'],
   'Live-Feed': ['Live feed', 'Feed en vivo'],
   'Verkauft für {0} ICP': ['Sold for {0} ICP', 'Vendido por {0} ICP'],
   'Gelistet für {0} ICP': ['Listed for {0} ICP', 'Listado por {0} ICP'],
@@ -9,7 +10,7 @@ const W = {
   'Floor runter! Neuer Floor: {0} ICP': ['Floor down! New floor: {0} ICP', '¡Floor baja! Nuevo floor: {0} ICP'],
   'Floor rauf! Neuer Floor: {0} ICP': ['Floor up! New floor: {0} ICP', '¡Floor sube! Nuevo floor: {0} ICP'],
   'Alle': ['All', 'Todo'], 'Gelistet': ['Listed', 'Listados'], 'Preisänderungen': ['Price changes', 'Cambios de precio'], 'Zurückgezogen': ['Removed', 'Retirados'],
-  'Verkäufe und Listing-Änderungen über alle Sammlungen, aktualisiert alle 30 Sekunden.': ['Sales and listing changes across all collections, refreshed every 30 seconds.', 'Ventas y cambios de listados de todas las colecciones, actualizado cada 30 segundos.'],
+  'Die letzten 100 Verkäufe und Listing-Änderungen über alle Sammlungen, aktualisiert alle 30 Sekunden.': ['The latest 100 sales and listing changes across all collections, refreshed every 30 seconds.', 'Las últimas 100 ventas y cambios de listados de todas las colecciones, actualizado cada 30 segundos.'],
   'Markt': ['Market', 'Mercado'],
   'Sammlungen': ['Collections', 'Colecciones'],
   'Sammlung, Principal oder Account-ID': ['Collection, principal or account ID', 'Colección, principal o ID de cuenta'],
