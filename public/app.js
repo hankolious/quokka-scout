@@ -323,6 +323,8 @@ async function feedseite() {
 
 async function route() {
   const [, seite, id, sub] = location.hash.split('/');
+  const aktiv = seite === 'feed' ? '#/feed' : seite === 'sammlungen' || seite === 'c' ? '#/sammlungen' : !seite ? '#/' : '';
+  for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === aktiv ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   app.innerHTML = '<p class="dim">Lade …</p>';
   try {
     if (seite === 'c' && id) await sammlung(id, sub);
@@ -346,3 +348,7 @@ document.getElementById('suche').onsubmit = async e => {
   const c = (await sammlungen()).find(c => c.id === v) ?? (await sammlungen()).find(c => c.name.toLowerCase().includes(v.toLowerCase()));
   location.hash = c ? '#/c/' + c.id : '#/';
 };
+
+// Hell/Dunkel wie im Launchpad: Standard dunkel, Wahl bleibt in localStorage.
+const thema = t => { document.documentElement.dataset.theme = t; localStorage.setItem('thema', t); };
+document.getElementById('thema').onclick = () => thema(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
