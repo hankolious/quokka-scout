@@ -160,3 +160,11 @@ img.leer { opacity: .25; }
 }
 @media (prefers-reduced-motion: reduce) { .karte, nav a { transition: none; } }
 #sprache { font-size: 13px; font-weight: 700; letter-spacing: .04em; }
+
+/* SVG-Dokumente (Flowers): wie ein Bild, Klicks gehen an den Link darum herum */
+object { display: block; pointer-events: none; background: var(--panel-2); object-fit: cover; }
+.karte object { width: 100%; aspect-ratio: 1; }
+td object { display: inline-block; width: 40px; height: 40px; border-radius: 8px; vertical-align: middle; }
+.liste object { width: 46px; height: 46px; border-radius: 10px; }
+.kopf object { width: 96px; height: 96px; border-radius: 16px; flex: none; }
+.gross object { width: 100%; aspect-ratio: 2480 / 3508; border-radius: 18px; }

@@ -25,12 +25,16 @@ const tid = (cid, i) => toText([10, 116, 105, 100, ...fromText(cid), i >>> 24, (
 const VIDEO = /\.(mp4|webm|mov)(\?|#|$)/i;
 const leer = '<img alt="" src="logo.png" class="leer">';
 const video = (src, big) => `<video src="${esc(src)}${big ? '' : '#t=0.1'}" muted loop playsinline preload="metadata" ${big ? 'autoplay controls' : ''}></video>`;
+// ponytail: feste Liste. Diese Canister liefern ein SVG, das seine Ebenen (PNG) aus einem zweiten Canister nachlädt.
+// In <img> lädt der Browser keine externen Ebenen, als <object> schon (mit Animation). Neue Fälle hier ergänzen.
+const SVG_DOC = new Set(['pk6rk-6aaaa-aaaae-qaazq-cai', 'dhiaa-ryaaa-aaaae-qabva-cai', '4ggk4-mqaaa-aaaae-qad6q-cai', 'u2kyg-aaaaa-aaaag-qc5ja-cai']);
 // Bild oder Video eines Tokens. row trägt thumb/media aus der Archiv-Zuordnung, sonst fragen wir den EXT-Canister.
 function pic(c, token, row = {}, alt = '', big = false) {
   const ext = c.interface === 'EXT' && token != null ? `https://${c.id}.raw.icp0.io/?tokenid=${tid(c.id, token)}` : null;
   const m = row.media && !/\.glb(\?|$)/i.test(row.media) ? row.media : null;
   const src = big ? (m ?? row.thumb ?? ext) : (row.thumb ?? (ext && ext + '&type=thumbnail') ?? m);
   if (!src) return leer;
+  if (SVG_DOC.has(c.id) && ext) return `<object type="image/svg+xml" data="${esc(ext)}" aria-label="${esc(alt)}"></object>`;
   if (VIDEO.test(src)) return video(src, big);
   return `<img loading="lazy" alt="${esc(alt)}" src="${esc(src)}"${ext ? ` data-cid="${c.id}" data-token="${token}"` : ''}${big ? ' data-big="1"' : ''}>`;
 }
