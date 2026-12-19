@@ -105,6 +105,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (sum) buf.push(`INSERT OR REPLACE INTO ledger_stats (id,holders,tx,t) VALUES (${[t.canisterId, sum.holders, sum.transactions, Date.UTC(2026, 11, 19)].map(q).join(',')});`);
     buf.push(`DELETE FROM token_holders WHERE ledger=${q(t.canisterId)};`, ...inserts('INSERT INTO token_holders (ledger,rank,account,amount)',
       top.map((h: any, i: number) => [t.canisterId, i + 1, h.uniqueIdentifier?.id, h.amount])));
+    // Bei nftGeek gerettete Blöcke (Archiv-Canister on-chain verloren). Betrag kommt dort als Kommazahl in ganzen Token.
+    const txDir = join(d, 'tx');
+    if (existsSync(txDir)) for (const f of readdirSync(txDir).sort()) {
+      const rows = read(join(txDir, f))?.data?.transactions ?? [];
+      buf.push(...inserts('INSERT OR IGNORE INTO token_tx (ledger,id,t,op,from_acc,to_acc,amount)', rows.map((x: any) => [t.canisterId, Number(x.id), x.timeMillis,
+        String(x.operation).toLowerCase(), x.uniqueIdentifierFrom?.id ?? null, x.uniqueIdentifierTo?.id ?? null, BigInt(Math.round(x.amount * 10 ** Math.min(t.decimals, 8))) * 10n ** BigInt(Math.max(t.decimals - 8, 0)) + ''])));
+    }
     buf.push(...chartSql(t.canisterId, Object.fromEntries(['transactions', 'transactionsNewAccounts', 'transactionsUniques', 'transactionsVolume', 'transactionsVolumeUsd'].map(k => [k, f('chart-daily-' + k)?.chart]))));
   }
   flush();

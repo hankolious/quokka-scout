@@ -106,6 +106,17 @@ export function icpIndexTx(rows: any[]): TokenTx[] {
   });
 }
 
+// Tageszahlen aus Token-Transaktionen: Anzahl und Volumen der Transfers (in ganzen Token, als Zahl).
+export function tokenDaily(rows: TokenTx[], decimals: number) {
+  const m = new Map<number, { tx: number; volume: number }>();
+  for (const r of rows) {
+    const day = Math.floor(r.t / 864e5) * 864e5, d = m.get(day) ?? { tx: 0, volume: 0 };
+    d.tx++; if (r.op === 'transfer') d.volume += Number(BigInt(r.amount)) / 10 ** decimals;
+    m.set(day, d);
+  }
+  return [...m].map(([day, d]) => ({ day, ...d }));
+}
+
 // SQL-Literale für Massen-Inserts (Archiv-Import und Indexer).
 const MAX = 90_000; // D1 erlaubt 100 KB je Anweisung
 

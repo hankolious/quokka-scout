@@ -63,3 +63,10 @@ CREATE TABLE IF NOT EXISTS ledger_stats (id TEXT PRIMARY KEY, holders INTEGER, t
 CREATE TABLE IF NOT EXISTS token_holders (ledger TEXT NOT NULL, rank INTEGER NOT NULL, account TEXT, amount REAL, PRIMARY KEY (ledger, rank));
 -- Wie man an die Transaktionen eines Ledgers kommt: index_id (ICRC-106 oder ICP-Index), api = get_transactions | icrc3 | none.
 CREATE TABLE IF NOT EXISTS ledger_meta (id TEXT PRIMARY KEY, index_id TEXT, api TEXT, log_length INTEGER, checked INTEGER);
+-- Eigener Token-Index für Ledger ohne Index-Canister (full=1, alle Transaktionen) und Tageszahlen für alle Ledger
+-- ab Start des Indexers (full=0: nur zählen, ab dem aktuellen Block). next = nächster zu lesender Block.
+CREATE TABLE IF NOT EXISTS ledger_scan (id TEXT PRIMARY KEY, next INTEGER NOT NULL, full INTEGER NOT NULL, t INTEGER);
+CREATE TABLE IF NOT EXISTS token_tx (ledger TEXT NOT NULL, id INTEGER NOT NULL, t INTEGER, op TEXT, from_acc TEXT, to_acc TEXT, amount TEXT, PRIMARY KEY (ledger, id));
+CREATE INDEX IF NOT EXISTS token_tx_from ON token_tx (from_acc);
+CREATE INDEX IF NOT EXISTS token_tx_to ON token_tx (to_acc);
+CREATE TABLE IF NOT EXISTS token_daily (id TEXT NOT NULL, day INTEGER NOT NULL, tx INTEGER, volume REAL, PRIMARY KEY (id, day));

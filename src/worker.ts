@@ -1,9 +1,10 @@
 // Quokka Scout: API und Indexer in einem Worker. Lesen per GET /api/..., Indexer per Cron oder POST /api/admin/...
 import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
-import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, ownerChanges, tokenIdentifier, type TokenTx } from './lib.ts';
+import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, ownerChanges, q, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
-type Env = { DB: D1Database; IC_HOST: string; BATCH: string; ADMIN_TOKEN?: string };
+// TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
+type Env = { DB: D1Database; IC_HOST: string; BATCH: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string };
 
 const ext = ({ IDL }: any) => {
   const Listing = IDL.Record({ locked: IDL.Opt(IDL.Int), seller: IDL.Principal, price: IDL.Nat64 });
@@ -136,7 +137,10 @@ async function tokenTxs(env: Env, principal: string | null, acc: string, per = 1
       return rows.map(x => ({ ...x, ledger: l.id, symbol: l.symbol, decimals: l.decimals }));
     } catch { return []; }
   }));
-  return out.flat().sort((a, b) => b.t - a.t);
+  // Ledger ohne Index: aus dem eigenen Token-Index (und den bei nftGeek geretteten Blöcken).
+  const own = principal ? (await env.DB.prepare(`SELECT x.ledger, l.symbol, l.decimals, x.id, x.t, x.op, x.from_acc "from", x.to_acc "to", x.amount
+    FROM token_tx x JOIN ledgers l ON l.id=x.ledger WHERE x.from_acc=?1 OR x.to_acc=?1 ORDER BY x.t DESC LIMIT 2000`).bind(principal).all<any>()).results : [];
+  return [...out.flat(), ...own.map(r => ({ ...r, id: String(r.id) }))].sort((a, b) => b.t - a.t);
 }
 
 // Letzte Transaktionen eines Ledgers live. ICRC: get_transactions über die Blöcke im Ledger selbst (die neuesten liegen
@@ -177,6 +181,75 @@ async function ledgerLive(env: Env, id: string, n = 100) {
   const r = await a.get_transactions({ start: len > BigInt(n) ? len - BigInt(n) : 0n, length: BigInt(n) });
   const tx = icrcIndexTx(r.transactions.map((x: any, i: number) => ({ id: r.first_index + BigInt(i), transaction: x })));
   return { log_length: Number(len), supply: String(await a.icrc1_total_supply()), tx: tx.reverse() };
+}
+
+// Blöcke eines Ledgers ab `next` lesen. ICRC: get_transactions, ältere Blöcke über den Archiv-Callback. ICP: query_blocks
+// (nur Blöcke im Ledger selbst; für ICP zählen wir nur ab Start des Indexers, die liegen dort).
+const icrcRangeIdl = ({ IDL }: any) => {
+  const Req = IDL.Record({ start: IDL.Nat, length: IDL.Nat }), Tx = icrcTxType(IDL);
+  const Cb = IDL.Func([Req], [IDL.Record({ transactions: IDL.Vec(Tx) })], ['query']);
+  return IDL.Service({ get_transactions: IDL.Func([Req], [IDL.Record({ log_length: IDL.Nat, first_index: IDL.Nat, transactions: IDL.Vec(Tx),
+    archived_transactions: IDL.Vec(IDL.Record({ start: IDL.Nat, length: IDL.Nat, callback: Cb })) })], ['query']) });
+};
+async function readBlocks(agent: HttpAgent, id: string, next: bigint, n: bigint): Promise<{ rows: TokenTx[]; end: bigint; len: bigint; lost?: bigint }> {
+  if (id === ICP_LEDGER) {
+    const a: any = Actor.createActor(icpLedgerIdl, { agent, canisterId: id });
+    const r = await a.query_blocks({ start: next, length: n });
+    const hex = (b: any) => Array.from(b as Iterable<number>, x => x.toString(16).padStart(2, '0')).join('');
+    const rows = r.blocks.map((b: any, i: number) => {
+      const [k, d]: [string, any] = Object.entries(b.transaction.operation[0] ?? { none: {} })[0] as any;
+      return { id: String(r.first_block_index + BigInt(i)), t: Number(b.timestamp.timestamp_nanos / 1_000_000n), op: k.toLowerCase(), from: d.from ? hex(d.from) : null, to: d.to ? hex(d.to) : null, amount: String((d.amount ?? d.allowance)?.e8s ?? 0) };
+    });
+    // Liegt `next` schon im Archiv, springen wir an den Anfang der Blöcke im Ledger (nur Zählung, kein Verlust für ICP-Konten: die hat der ICP-Index).
+    return { rows, end: r.blocks.length ? r.first_block_index + BigInt(r.blocks.length) : r.first_block_index > next ? r.first_block_index : next, len: r.chain_length };
+  }
+  const a: any = Actor.createActor(icrcRangeIdl, { agent, canisterId: id });
+  const r = await a.get_transactions({ start: next, length: n });
+  const rows: TokenTx[] = [];
+  for (const arc of r.archived_transactions) {
+    const [p, method] = arc.callback;
+    const cb: any = Actor.createActor(({ IDL }: any) => IDL.Service({ [method]: IDL.Func([IDL.Record({ start: IDL.Nat, length: IDL.Nat })], [IDL.Record({ transactions: IDL.Vec(icrcTxType(IDL)) })], ['query']) }), { agent, canisterId: p });
+    // Archiv-Canister ohne Programm (z. B. QUOKKA rvdph-...): diese Blöcke sind on-chain verloren, überspringen und melden.
+    const x = await cb[method]({ start: arc.start, length: arc.length }).catch(() => null);
+    if (!x) return { rows: [], end: arc.start + arc.length, len: r.log_length, lost: arc.length };
+    rows.push(...icrcIndexTx(x.transactions.map((t: any, i: number) => ({ id: arc.start + BigInt(i), transaction: t }))));
+  }
+  rows.push(...icrcIndexTx(r.transactions.map((t: any, i: number) => ({ id: r.first_index + BigInt(i), transaction: t }))));
+  rows.sort((a, b) => Number(BigInt(a.id) - BigInt(b.id)));
+  // Nur lückenlos ab `next` übernehmen, sonst beim nächsten Lauf weiter.
+  let end = next; const keep: TokenTx[] = [];
+  for (const x of rows) { if (BigInt(x.id) !== end) break; keep.push(x); end++; }
+  return { rows: keep, end, len: r.log_length };
+}
+
+// Ein Ledger ein Stück weiter lesen. full: Zeilen speichern (Ledger ohne Index), sonst nur Tageszahlen.
+export async function indexLedger(env: Env, id: string, maxBlocks = 20_000) {
+  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const l: any = await env.DB.prepare(`SELECT l.decimals, m.index_id, m.api, m.log_length, s.next, s.full FROM ledgers l LEFT JOIN ledger_meta m ON m.id=l.id
+    LEFT JOIN ledger_scan s ON s.id=l.id WHERE l.id=?`).bind(id).first();
+  if (!l || !['get_transactions', 'query_blocks'].includes(l.api)) return { skipped: l?.api ?? 'unbekannt' };
+  let next: bigint, full = l.full;
+  if (l.next == null) {
+    // Erster Lauf: ohne Index ab Block 0 (alles speichern), mit Index ab heute (nur zählen; Verlauf davor aus dem Abzug).
+    const max = Number(env.TOKEN_FULL_MAX) || Infinity;
+    full = l.index_id || l.log_length > max ? 0 : 1;
+    next = full ? 0n : (await readBlocks(agent, id, 0n, 0n)).len;
+  } else next = BigInt(l.next);
+  const start = next, rows: TokenTx[] = [];
+  let lost = 0n;
+  for (let len = next + 1n; next < len && rows.length < maxBlocks;) {
+    const r = await readBlocks(agent, id, next, 2000n);
+    len = r.len;
+    if (r.end === next) break;
+    rows.push(...r.rows); next = r.end; lost += r.lost ?? 0n;
+  }
+  const sql = full ? inserts('INSERT OR IGNORE INTO token_tx (ledger,id,t,op,from_acc,to_acc,amount)', rows.map(r => [id, Number(r.id), r.t, r.op, r.from, r.to, r.amount])) : [];
+  sql.push(...tokenDaily(rows, l.decimals).map(d => `INSERT INTO token_daily (id,day,tx,volume) VALUES (${q(id)},${d.day},${d.tx},${d.volume})
+    ON CONFLICT (id,day) DO UPDATE SET tx=tx+excluded.tx, volume=volume+excluded.volume;`));
+  sql.push(`INSERT OR REPLACE INTO ledger_scan (id,next,full,t) VALUES (${q(id)},${Number(next)},${full},${Date.now()});`);
+  await env.DB.batch(sql.map(x => env.DB.prepare(x)));
+  if (lost) console.log(id, 'Blöcke im Archiv nicht lesbar:', String(lost));
+  return { full: !!full, from: Number(start), to: Number(next), rows: rows.length, lost: Number(lost) };
 }
 
 // Ledger einmal abtasten: Index-Canister (ICRC-106) und welche Abfrage die Blöcke liefert. Für /api/admin/ledgers.
@@ -286,6 +359,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     if (!env.ADMIN_TOKEN || req.headers.get('authorization') !== `Bearer ${env.ADMIN_TOKEN}`) return json({ error: 'forbidden' }, 403);
     if (id === 'cron') return json(await cron(env));
     if (id === 'ledgers') return json(await probeLedgers(env));
+    if (id === 'ledger') { const l = url.searchParams.get('id') ?? ''; return isPrincipal(l) ? json(await indexLedger(env, l, Number(url.searchParams.get('max') ?? 20000))) : json({ error: 'id' }, 400); }
     const cid = url.searchParams.get('cid') ?? '';
     if (!isPrincipal(cid)) return json({ error: 'cid' }, 400);
     if (id === 'add') {
@@ -400,7 +474,14 @@ async function api(req: Request, env: Env): Promise<Response> {
       all('SELECT rank, account, amount FROM token_holders WHERE ledger=? ORDER BY rank LIMIT 500', id),
       ledgerLive(env, id).catch(e => ({ error: String(e).slice(0, 200) })),
     ]);
-    const reihe = (k: string) => (charts as any[]).filter(r => r.kind === k).map(r => [r.day, r.v]);
+    const daily = await all('SELECT day, tx, volume FROM token_daily WHERE id=? ORDER BY day', id);
+    const reihe = (k: string) => {
+      const m = new Map((charts as any[]).filter(r => r.kind === k).map(r => [r.day, r.v]));
+      // Eigene Zählung erst ab dem Tag nach dem Abzug, sonst doppelt.
+      const ab = Math.max(0, ...m.keys()) + 864e5;
+      if (k === 'tx' || k === 'volume') for (const d of daily as any[]) if (d.day >= ab || !m.size) m.set(d.day, (m.get(d.day) ?? 0) + d[k]);
+      return [...m].sort((a, b) => a[0] - b[0]);
+    };
     return json({ ...l, charts: { tx: reihe('tx'), volume: reihe('volume'), uniques: reihe('uniques'), accounts_new: reihe('accounts_new') }, top, live });
   }
   if (what === 'snapshot') {
@@ -468,6 +549,10 @@ async function cron(env: Env) {
     ORDER BY (indexed_at IS NULL AND NOT EXISTS (SELECT 1 FROM owners o WHERE o.cid=c.id)) DESC, indexed_at NULLS FIRST LIMIT ?2`)
     .bind(now, Number(env.BATCH) || 3).all<any>();
   const out: Record<string, unknown> = {};
+  // Ledger: je Lauf die drei am längsten nicht gelesenen, je bis zu 20.000 Blöcke.
+  const led = (await env.DB.prepare(`SELECT m.id FROM ledger_meta m LEFT JOIN ledger_scan s ON s.id=m.id WHERE m.api IN ('get_transactions','query_blocks')
+    ORDER BY s.t NULLS FIRST LIMIT 3`).all<any>()).results;
+  for (const l of led) out['ledger:' + l.id] = await indexLedger(env, l.id).catch(e => ({ error: String(e).slice(0, 200) }));
   for (const c of results) { out[c.id] = await indexCollection(env, c.id, c.interface).catch(e => ({ error: String(e).slice(0, 200) })); console.log(c.id, JSON.stringify(out[c.id])); }
   return out;
 }
