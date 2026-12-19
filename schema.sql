@@ -73,4 +73,5 @@ CREATE TABLE IF NOT EXISTS token_daily (id TEXT NOT NULL, day INTEGER NOT NULL, 
 -- Live-Feed: Listing-Ereignisse aus dem Vergleich zweier Indexer-Läufe (listed, up, down, removed, floor).
 CREATE TABLE IF NOT EXISTS events (cid TEXT NOT NULL, token INTEGER, t INTEGER NOT NULL, kind TEXT NOT NULL, price INTEGER, old INTEGER);
 CREATE INDEX IF NOT EXISTS events_t ON events (t);
+CREATE UNIQUE INDEX IF NOT EXISTS events_u ON events (cid, token, t, kind);
 CREATE TABLE IF NOT EXISTS market_scan (cid TEXT PRIMARY KEY, t INTEGER);

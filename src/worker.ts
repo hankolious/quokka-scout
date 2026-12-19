@@ -610,7 +610,7 @@ async function cron(env: Env) {
   // Markt-Runde für den Live-Feed: aktive Sammlungen (Verkauf in 90 Tagen) alle 5 min, andere mit Listings alle 2 h.
   const markt = (await env.DB.prepare(`SELECT c.id FROM collections c LEFT JOIN market_scan m ON m.cid=c.id WHERE c.interface='EXT'
     AND (c.listed > 0 OR c.last_sale > ?1 - 90 * 864e5) AND coalesce(m.t, 0) + CASE WHEN c.last_sale > ?1 - 90 * 864e5 THEN 3e5 ELSE 72e5 END < ?1
-    ORDER BY m.t NULLS FIRST LIMIT ?2`).bind(now, Number(env.MARKT) || 25).all<any>()).results;
+    ORDER BY c.last_sale > ?1 - 90 * 864e5 DESC, m.t NULLS FIRST LIMIT ?2`).bind(now, Number(env.MARKT) || 25).all<any>()).results;
   for (let i = 0; i < markt.length; i += 5) await Promise.all(markt.slice(i, i + 5).map(async c => {
     out['markt:' + c.id] = await indexCollection(env, c.id, 'EXT', true).catch(e => ({ error: String(e).slice(0, 200) }));
   }));

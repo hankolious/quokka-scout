@@ -354,18 +354,16 @@ function balken(el, pts, i, label, fmt) {
 let bereich = '24h';
 async function startseite() {
   document.title = t('Markt') + ' | Quokka Scout';
-  const [m, daily, feed] = await Promise.all([get('/market?range=' + bereich), get('/daily'), get('/live?limit=12')]);
+  const [m, daily, feed] = await Promise.all([get('/market?range=' + bereich), get('/daily'), get('/live?limit=10')]);
   const B = { '24h': t('24 Stunden'), '7d': t('7 Tage'), '30d': t('30 Tage'), all: t('Allzeit') };
   app.innerHTML = `<h1>${t('NFT-Markt auf ICP')}</h1>
     ${zahlen([['Verkäufe gesamt', num(m.totals.sales)], ['Volumen gesamt', icp(m.totals.volume) + ' ICP'], ['Volumen USD (bis Abzug)', usd(m.totals.volume_usd)], ['Sammlungen', num((await sammlungen()).length)]])}
+    <h2>${t('Live-Feed')} <a class="klein-link" href="#/feed">${t('alle')}</a></h2><ul class="liste live-raster" id="live">${feed.map(ereignis).join('')}</ul>
     <div class="reiter" role="tablist">${Object.entries(B).map(([k, v]) => `<button role="tab" data-b="${k}" aria-selected="${k === bereich}">${v}</button>`).join('')}</div>
     ${zahlen([['Verkäufe', num(m.period.sales)], ['Volumen', icp(m.period.volume) + ' ICP'], ['Käufer', num(m.period.buyers)], ['Verkäufer', num(m.period.sellers)]])}
     <h2>${t('Teuerste Verkäufe')} · ${B[bereich]}</h2>
     <div class="raster">${m.top.map(karte).join('') || `<p class="dim">${t('Keine Verkäufe in diesem Zeitraum.')}</p>`}</div>
-    <div class="zwei">
-      <section><h2 class="mit-leiste">${t('Sammlungen')} · ${B[bereich]}</h2><div id="trend"></div></section>
-      <section><h2>${t('Live-Feed')} <a class="klein-link" href="#/feed">${t('alle')}</a></h2><ul class="liste" id="live">${feed.map(ereignis).join('')}</ul></section>
-    </div>
+    <section><h2 class="mit-leiste">${t('Sammlungen')} · ${B[bereich]}</h2><div id="trend"></div></section>
     <div class="zwei">
       <section><h2>${t('Top-Käufer')}</h2><ol class="rang">${m.buyers.map(b => `<li>${wallet(b.who)}<span class="dim">${t('{0} Käufe', num(b.n))}</span><b>${icp(b.volume)} ICP</b></li>`).join('') || '<li class="dim">–</li>'}</ol></section>
       <section><h2>${t('Top-Verkäufer')}</h2><ol class="rang">${m.sellers.map(b => `<li>${wallet(b.who)}<span class="dim">${t('{0} Verkäufe', num(b.n))}</span><b>${icp(b.volume)} ICP</b></li>`).join('') || '<li class="dim">–</li>'}</ol></section>
@@ -385,7 +383,7 @@ async function startseite() {
   ] });
   // CSV-Leiste in die Überschrift, damit beide Spalten oben gleich hoch anfangen.
   app.querySelector('h2.mit-leiste').append(app.querySelector('#trend .leiste'));
-  liveNeu(app.querySelector('#live'), '/live?limit=12');
+  liveNeu(app.querySelector('#live'), '/live?limit=10');
   balken(app.querySelector('#b1'), daily, 2, 'Volumen je Tag in ICP', v => icp(v));
   balken(app.querySelector('#b2'), daily, 1, 'Verkäufe je Tag', num);
 }

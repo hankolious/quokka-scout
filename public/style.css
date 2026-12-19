@@ -174,3 +174,6 @@ h1 button.klein { vertical-align: middle; font-size: 13px; padding: 6px 12px; ma
 h2.mit-leiste { display: flex; align-items: center; gap: 10px; }
 h2.mit-leiste .leiste { margin: 0 0 0 auto; font-size: 14px; font-weight: 400; letter-spacing: 0; }
 .zwei > section > h2 { min-height: 42px; display: flex; align-items: center; gap: 10px; }
+.live-raster { display: grid; grid-template-columns: 1fr 1fr; }
+.live-raster li:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
+@media (max-width: 760px) { .live-raster { grid-template-columns: 1fr; } .live-raster li:nth-last-child(2):nth-child(odd) { border-bottom: 1px solid var(--line); } }

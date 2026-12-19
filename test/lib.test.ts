@@ -85,3 +85,16 @@ test('listingEvents: gelistet, Preis runter/rauf, zurückgezogen, verkauft', asy
   assert.deepEqual(ev.map(e => `${e.token}:${e.kind}:${e.price}:${e.old}`).sort(),
     ['1:down:400:500', '2:up:350:300', '4:removed:null:200', '9:listed:50:null']);
 });
+
+test('feedRows: nftGeek-Feed in events', async () => {
+  const { feedRows } = await import('../import.ts');
+  const c = 'skjpp-haaaa-aaaae-qac7q-cai';
+  assert.deepEqual(feedRows([
+    { type: 'LISTING_ADD', canisterId: c, value: { tokenId: 3994, timeMillis: 1, price: 2200000000 } },
+    { type: 'LISTING_PRICE_DOWN', canisterId: c, value: { tokenId: 3140, timeMillis: 2, priceFrom: 3999000000, priceTo: 2999000000 } },
+    { type: 'LISTING_FLOOR_DOWN', canisterId: c, value: { tokenId: 3140, timeMillis: 3, priceFrom: 3000000000, priceTo: 2999000000 } },
+    { type: 'LISTING_DELETE', canisterId: c, value: { tokenId: 4534, timeMillis: 4, price: 15000000 } },
+    { type: 'TRANSACTION', canisterId: c, value: { tokenId: 4534, timeMillis: 5, price: 15000000 } },
+  ]), [[c, 3994, 1, 'listed', 2200000000, null], [c, 3140, 2, 'down', 2999000000, 3999000000],
+    [c, 3140, 3, 'floor', 2999000000, 3000000000], [c, 4534, 4, 'removed', null, 15000000]]);
+});

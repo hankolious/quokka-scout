@@ -75,6 +75,13 @@ export function readCollection(dir: string, meta?: Parts['meta']): Parts {
   };
 }
 
+// nftGeek-Feed (archiv/nftgeek/feed) in events. Verkäufe (TRANSACTION) stehen schon in sales.
+const ART: Record<string, string> = { LISTING_ADD: 'listed', LISTING_DELETE: 'removed', LISTING_PRICE_DOWN: 'down', LISTING_PRICE_UP: 'up', LISTING_FLOOR_DOWN: 'floor', LISTING_FLOOR_UP: 'floor' };
+export function feedRows(records: any[]) {
+  return records.filter(r => ART[r.type]).map(({ type, canisterId, value: v }) => [canisterId, v.tokenId ?? null, v.timeMillis, ART[type],
+    type === 'LISTING_DELETE' ? null : v.priceTo ?? v.price ?? null, type === 'LISTING_DELETE' ? v.price ?? null : v.priceFrom ?? null]);
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const here = resolve(fileURLToPath(import.meta.url), '..');
   const archiv = resolve(process.argv[2] ?? join(here, '../archiv/nftgeek'));
@@ -114,6 +121,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     }
     buf.push(...chartSql(t.canisterId, Object.fromEntries(['transactions', 'transactionsNewAccounts', 'transactionsUniques', 'transactionsVolume', 'transactionsVolumeUsd'].map(k => [k, f('chart-daily-' + k)?.chart]))));
   }
+  const feedDir = join(archiv, 'feed');
+  if (existsSync(feedDir)) for (const f of readdirSync(feedDir).sort())
+    buf.push(...inserts('INSERT OR IGNORE INTO events (cid,token,t,kind,price,old)', feedRows(read(join(feedDir, f))?.feed?.records ?? [])));
   flush();
   console.log(`${dirs.length} Sammlungen, ${stmts} Anweisungen, ${file} Dateien in ${out}`);
   execFileSync('npx', ['wrangler', 'd1', 'execute', 'scout', '--local', '--file', join(here, 'schema.sql')], { cwd: here, stdio: 'inherit' });
