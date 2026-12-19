@@ -164,6 +164,32 @@ async function api(req: Request, env: Env): Promise<Response> {
     if (res.ok) await cache.put(key, res.clone());
     return res;
   }
+  if (what === 'market') {
+    // Zeitraum: 24h, 7d, 30d oder all. Veränderung je Sammlung gegen den gleich langen Zeitraum davor.
+    const span = ({ '24h': 1, '7d': 7, '30d': 30 } as Record<string, number>)[url.searchParams.get('range') ?? '24h'];
+    const now = Date.now(), since = span ? now - span * 864e5 : 0, prev = span ? since - span * 864e5 : 0;
+    const S = `SELECT s.cid, c.name, c.interface, s.token, s.t, s.price, s.price_usd, s.buyer, s.seller, m.thumb, m.url media
+      FROM sales s JOIN collections c ON c.id=s.cid LEFT JOIN media m ON m.cid=s.cid AND m.token=s.token WHERE s.t >= ?`;
+    const [totals, period, top, low, buyers, sellers, collections] = await Promise.all([
+      db.prepare('SELECT count(*) sales, sum(price) volume, sum(price_usd) volume_usd FROM sales').first(),
+      db.prepare('SELECT count(*) sales, sum(price) volume, count(DISTINCT buyer) buyers, count(DISTINCT seller) sellers FROM sales WHERE t >= ?').bind(since).first(),
+      all(`${S} ORDER BY s.price DESC LIMIT 12`, since),
+      all(`${S} AND s.price > 0 ORDER BY s.price ASC LIMIT 6`, since),
+      all('SELECT buyer who, count(*) n, sum(price) volume FROM sales WHERE t >= ? GROUP BY buyer ORDER BY volume DESC LIMIT 8', since),
+      all('SELECT seller who, count(*) n, sum(price) volume FROM sales WHERE t >= ? GROUP BY seller ORDER BY volume DESC LIMIT 8', since),
+      all(`SELECT s.cid id, c.name, c.interface, c.floor, c.supply, count(*) sales, sum(s.price) volume, count(DISTINCT s.buyer) buyers,
+          (SELECT sum(price) FROM sales p WHERE p.cid=s.cid AND p.t >= ?2 AND p.t < ?1) prev_volume,
+          (SELECT thumb FROM media m WHERE m.cid=s.cid AND m.thumb IS NOT NULL LIMIT 1) cover,
+          (SELECT min(token) FROM owners o WHERE o.cid=s.cid) first_token
+        FROM sales s JOIN collections c ON c.id=s.cid WHERE s.t >= ?1 GROUP BY s.cid ORDER BY volume DESC LIMIT 25`, since, prev),
+    ]);
+    return json({ now, since, totals, period, top, low, buyers, sellers, collections });
+  }
+  if (what === 'feed') return json(await all(`SELECT s.cid, c.name, c.interface, s.token, s.t, s.price, s.price_usd, s.buyer, s.seller, m.thumb, m.url media
+    FROM sales s JOIN collections c ON c.id=s.cid LEFT JOIN media m ON m.cid=s.cid AND m.token=s.token ORDER BY s.t DESC LIMIT ? OFFSET ?`, Math.min(limit, 1000), offset));
+  if (what === 'daily') return json((await all(
+    'SELECT t / 86400000 * 86400000 day, count(*) n, sum(price) volume FROM sales WHERE t >= ? GROUP BY day ORDER BY day', Date.now() - 730 * 864e5))
+    .map((r: any) => [r.day, r.n, r.volume]));
   if (what === 'collections') return json(await all(
     `SELECT id,name,interface,supply,floor,listed,holders,volume,volume_usd,sales,last_sale,indexed_at,
        (SELECT min(token) FROM owners o WHERE o.cid=c.id) first_token,

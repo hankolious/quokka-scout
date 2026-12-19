@@ -108,9 +108,9 @@ function chart(el, pts) {
 let liste = null;
 const sammlungen = async () => (liste ??= await get('/collections'));
 
-async function startseite() {
+async function sammlungsliste() {
   const rows = await sammlungen();
-  document.title = 'Quokka Scout';
+  document.title = 'Sammlungen | Quokka Scout';
   app.innerHTML = `<h1>NFT-Sammlungen auf ICP</h1><p class="dim">${num(rows.length)} Sammlungen. Preise in ICP, Floor ist das billigste aktive Listing.</p><div id="t"></div>`;
   tabelle(app.querySelector('#t'), {
     rows, name: 'sammlungen', filter: r => r.name + ' ' + r.id,
@@ -121,6 +121,7 @@ async function startseite() {
       { label: 'Verkäufe', key: 'sales', num: 1, html: r => num(r.sales) },
       { label: 'Halter', key: 'holders', num: 1, html: r => num(r.holders) },
       { label: 'Gelistet', key: 'listed', num: 1, html: r => num(r.listed) },
+      { label: 'Marktwert', key: 'cap', num: 1, sort: r => r.floor * r.supply || null, html: r => icp(r.floor * r.supply || null), csv: r => r.floor && r.supply ? r.floor * r.supply / 1e8 : '' },
       { label: 'Stück', key: 'supply', num: 1, html: r => num(r.supply) },
       { label: 'Letzter Verkauf', key: 'last_sale', html: r => datum(r.last_sale) },
       { label: 'Canister', key: 'id', html: r => `<span class="mono">${r.id}</span>` },
@@ -206,12 +207,79 @@ async function portfolio(id) {
   ] });
 }
 
+// --- Markt-Dashboard ---
+const zeit = ms => { const s = (Date.now() - ms) / 1000; return s < 3600 ? `vor ${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `vor ${Math.round(s / 3600)} h` : s < 86400 * 30 ? `vor ${Math.round(s / 86400)} T` : datum(ms); };
+const zahlen = list => `<div class="zahlen">${list.map(([k, v]) => `<div class="zahl"><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
+const karte = r => `<a class="karte" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r, `${r.name} #${r.token}`)}
+  <div><b>${icp(r.price)} ICP</b> <span class="dim">${usd(r.price_usd)}</span><br>${esc(r.name)} #${r.token}<br><span class="dim">${zeit(r.t)}</span></div></a>`;
+const zeile = r => `<li><a href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}</a>
+  <div><a href="#/c/${r.cid}">${esc(r.name)}</a> #${r.token}<br><span class="dim">${zeit(r.t)} · ${wallet(r.buyer)}</span></div><b>${icp(r.price)} ICP</b></li>`;
+const prozent = (a, b) => !b ? (a ? '<span class="neu">neu</span>' : '–') : `<span class="${a >= b ? 'auf' : 'ab'}">${a >= b ? '+' : ''}${Math.round(100 * (a - b) / b)} %</span>`;
+
+function balken(el, pts, i, label, fmt) {
+  const max = Math.max(...pts.map(p => p[i]), 1), w = 1000 / Math.max(pts.length, 1);
+  el.innerHTML = `<div class="achse dim">${label}, höchster Tag ${fmt(max)}</div>
+    <svg class="chart klein" viewBox="0 0 1000 160" preserveAspectRatio="none" role="img" aria-label="${label}">${pts.map((p, k) =>
+      `<rect x="${(k * w).toFixed(1)}" width="${Math.max(w - 0.5, 0.5).toFixed(1)}" y="${(160 - 150 * p[i] / max).toFixed(1)}" height="${(150 * p[i] / max).toFixed(1)}"><title>${new Date(p[0]).toLocaleDateString('de-DE')}: ${fmt(p[i])}</title></rect>`).join('')}</svg>`;
+}
+
+let bereich = '24h';
+async function startseite() {
+  document.title = 'Markt | Quokka Scout';
+  const [m, daily, feed] = await Promise.all([get('/market?range=' + bereich), get('/daily'), get('/feed?limit=12')]);
+  const B = { '24h': '24 Stunden', '7d': '7 Tage', '30d': '30 Tage', all: 'Allzeit' };
+  app.innerHTML = `<h1>NFT-Markt auf ICP</h1>
+    ${zahlen([['Verkäufe gesamt', num(m.totals.sales)], ['Volumen gesamt', icp(m.totals.volume) + ' ICP'], ['Volumen USD (bis Abzug)', usd(m.totals.volume_usd)], ['Sammlungen', num((await sammlungen()).length)]])}
+    <div class="reiter" role="tablist">${Object.entries(B).map(([k, v]) => `<button role="tab" data-b="${k}" aria-selected="${k === bereich}">${v}</button>`).join('')}</div>
+    ${zahlen([['Verkäufe', num(m.period.sales)], ['Volumen', icp(m.period.volume) + ' ICP'], ['Käufer', num(m.period.buyers)], ['Verkäufer', num(m.period.sellers)]])}
+    <h2>Teuerste Verkäufe · ${B[bereich]}</h2>
+    <div class="raster">${m.top.map(karte).join('') || '<p class="dim">Keine Verkäufe in diesem Zeitraum.</p>'}</div>
+    <div class="zwei">
+      <section><h2>Sammlungen · ${B[bereich]}</h2><div id="trend"></div></section>
+      <section><h2>Letzte Verkäufe <a class="klein-link" href="#/feed">alle</a></h2><ul class="liste">${feed.map(zeile).join('')}</ul></section>
+    </div>
+    <div class="zwei">
+      <section><h2>Top-Käufer</h2><ol class="rang">${m.buyers.map(b => `<li>${wallet(b.who)}<span class="dim">${num(b.n)} Käufe</span><b>${icp(b.volume)} ICP</b></li>`).join('') || '<li class="dim">–</li>'}</ol></section>
+      <section><h2>Top-Verkäufer</h2><ol class="rang">${m.sellers.map(b => `<li>${wallet(b.who)}<span class="dim">${num(b.n)} Verkäufe</span><b>${icp(b.volume)} ICP</b></li>`).join('') || '<li class="dim">–</li>'}</ol></section>
+    </div>
+    <h2>Günstigste Verkäufe · ${B[bereich]}</h2>
+    <div class="raster">${m.low.map(karte).join('') || '<p class="dim">–</p>'}</div>
+    <h2>Verlauf, letzte 2 Jahre</h2>
+    <div class="zwei"><div id="b1"></div><div id="b2"></div></div>
+    <p><a class="knopf" href="#/sammlungen">Alle ${num((await sammlungen()).length)} Sammlungen</a></p>`;
+  app.querySelector('.reiter').onclick = e => { if (e.target.dataset.b) { bereich = e.target.dataset.b; route(); } };
+  tabelle(app.querySelector('#trend'), { rows: m.collections, name: 'sammlungen-' + bereich, cols: [
+    { label: 'Sammlung', key: 'name', html: r => `<a class="name" href="#/c/${r.id}">${cover(r)}${esc(r.name)}</a>` },
+    { label: 'Volumen', key: 'volume', num: 1, html: r => icp(r.volume), csv: r => r.volume / 1e8 },
+    { label: 'Änderung', key: 'prev_volume', num: 1, sort: r => r.prev_volume ? r.volume / r.prev_volume : Infinity, html: r => bereich === 'all' ? '–' : prozent(r.volume, r.prev_volume), csv: r => r.prev_volume ? ((r.volume - r.prev_volume) / r.prev_volume).toFixed(3) : '' },
+    { label: 'Verkäufe', key: 'sales', num: 1 },
+    { label: 'Floor', key: 'floor', num: 1, html: r => icp(r.floor), csv: r => r.floor == null ? '' : r.floor / 1e8 },
+  ] });
+  balken(app.querySelector('#b1'), daily, 2, 'Volumen je Tag in ICP', v => icp(v));
+  balken(app.querySelector('#b2'), daily, 1, 'Verkäufe je Tag', num);
+}
+
+async function feedseite() {
+  document.title = 'Feed | Quokka Scout';
+  const rows = await get('/feed?limit=1000');
+  app.innerHTML = `<h1>Letzte Verkäufe</h1><p class="dim">Die letzten ${num(rows.length)} Verkäufe über alle Sammlungen.</p><div id="t"></div>`;
+  tabelle(app.querySelector('#t'), { rows, name: 'feed', filter: r => `${r.name} ${r.buyer} ${r.seller}`, cols: [
+    { label: 'NFT', key: 'name', html: r => `<a class="name" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}${esc(r.name)} #${r.token}</a>` },
+    { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
+    { label: 'Zeit', key: 't', html: r => zeit(r.t), csv: r => new Date(r.t).toISOString() },
+    { label: 'Käufer', key: 'buyer', html: r => wallet(r.buyer) },
+    { label: 'Verkäufer', key: 'seller', html: r => wallet(r.seller) },
+  ] });
+}
+
 async function route() {
   const [, seite, id, sub] = location.hash.split('/');
   app.innerHTML = '<p class="dim">Lade …</p>';
   try {
     if (seite === 'c' && id) await sammlung(id, sub);
     else if (seite === 'w' && id) await portfolio(decodeURIComponent(id));
+    else if (seite === 'sammlungen') await sammlungsliste();
+    else if (seite === 'feed') await feedseite();
     else await startseite();
   } catch (e) { app.innerHTML = `<div class="fehler">Konnte nicht laden: ${esc(e.message)}</div>`; }
   window.scrollTo(0, 0);

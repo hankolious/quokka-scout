@@ -9,7 +9,15 @@ page.on('pageerror', e => errors.push(String(e)));
 const waitImg = () => page.waitForFunction(() => [...document.querySelectorAll('main img')].some((i: any) => i.complete && i.naturalWidth > 0 && !i.src.endsWith('logo.png')), null, { timeout: 30000 }).then(() => page.waitForTimeout(3000));
 const imgsOk = () => page.evaluate(() => [...document.querySelectorAll('main img')].slice(0, 8).filter((i: any) => i.complete && i.naturalWidth > 0 && !i.src.endsWith('logo.png')).length);
 
+// Markt-Dashboard: Zeitraum wechseln, Karten der teuersten Verkäufe
 await page.goto(B);
+await page.waitForSelector('.zahl b');
+await page.click('button[data-b="30d"]');
+await page.waitForSelector('button[data-b="30d"][aria-selected="true"]');
+console.log('Dashboard 30 Tage: Karten', await page.locator('.raster .karte').count(), 'Feed-Zeilen', await page.locator('.liste li').count());
+await page.screenshot({ path: `${out}/0-markt.png` });
+
+await page.goto(B + '#/sammlungen');
 await page.waitForSelector('tbody tr td a');
 assert.ok(Number((await page.textContent('.anzahl'))!.replace(/\D/g, '')) >= 1054);
 await waitImg();

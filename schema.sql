@@ -40,3 +40,4 @@ CREATE TABLE IF NOT EXISTS media (
   cid TEXT NOT NULL, token INTEGER NOT NULL, thumb TEXT, url TEXT,
   PRIMARY KEY (cid, token)
 );
+CREATE INDEX IF NOT EXISTS sales_time ON sales (t);
