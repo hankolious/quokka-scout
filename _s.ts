@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const D = '/private/tmp/claude-501/s/646769023479/scratchpad/geek/';
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1400, height: 1000 }, locale: 'de-DE' });
+const errs: string[] = []; page.on('pageerror', e => errs.push(e.message));
+const P = 'rypm6-ztvpz-aqr5r-4jpsy-gmh53-jwcir-uhjdi-x7x5n-qqmdr-zsmyd-oae';
+const go = async (h: string, n: string, wait = 3000) => { await page.goto('http://localhost:8790/' + h, { waitUntil: 'networkidle', timeout: 120000 }).catch(() => {}); await page.waitForTimeout(wait); await page.screenshot({ path: D + n + '.png' }); return page.evaluate(() => document.querySelector('main')!.innerText.replace(/\s+/g, ' ').slice(0, 200)); };
+console.log('Tokens', await go('#/tokens', 't-liste'));
+console.log('ICP', await go('#/token/ryjl3-tyaaa-aaaaa-aaaba-cai/transaktionen', 't-icp'));
+console.log('Wallet tokentx', await go('#/w/' + P + '/tokentx', 't-wallet', 8000), await page.textContent('.anzahl'));
+console.log('Fehler', errs);
+await browser.close();

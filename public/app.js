@@ -57,7 +57,9 @@ const usd = v => v == null ? '–' : '$' + (v / 1e4).toLocaleString(locale(), { 
 const num = v => v == null ? '–' : Number(v).toLocaleString(locale());
 const datum = ms => ms ? new Date(ms).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : '–';
 const kurz = s => !s ? '–' : s.length > 20 ? s.slice(0, 8) + '…' + s.slice(-6) : s;
-const wallet = s => s ? `<a class="mono" href="#/w/${esc(s)}" title="${esc(s)}">${esc(kurz(s))}</a>` : '–';
+const wallet = s => s ? `<a class="mono" href="#/w/${esc(s.split('.')[0])}" title="${esc(s)}">${esc(kurz(s))}</a>` : '–';
+// Ledger-Betrag (Nat als Text) mit Nachkommastellen.
+const betrag = (a, d) => { const v = BigInt(a ?? 0), f = 10n ** BigInt(d ?? 8); return (Number(v / f) + Number(v % f) / Number(f)).toLocaleString(locale(), { maximumFractionDigits: 4 }); };
 
 // --- CSV im Browser ---
 function csv(name, cols, rows) {
@@ -227,7 +229,7 @@ async function portfolio(id, reiter = 'nfts') {
   const gruppen = [...w.tokens.reduce((m, t) => m.set(t.cid, [...(m.get(t.cid) ?? []), t]), new Map()).values()];
   const gv = (w.sold.volume ?? 0) + wert - (w.bought.volume ?? 0);
   document.title = 'Wallet ' + kurz(id) + ' | Quokka Scout';
-  const R = { nfts: `NFTs (${num(w.tokens.length)})`, aktivitaet: t('Käufe und Verkäufe ({0})', num(w.activity.length)), listings: t('Gelistet ({0})', num(w.listed.length)), erstkaeufe: t('Erstkäufe ({0})', num(w.primary.length)), tokens: 'Tokens' };
+  const R = { nfts: `NFTs (${num(w.tokens.length)})`, aktivitaet: t('Käufe und Verkäufe ({0})', num(w.activity.length)), listings: t('Gelistet ({0})', num(w.listed.length)), erstkaeufe: t('Erstkäufe ({0})', num(w.primary.length)), tokens: 'Tokens', tokentx: t('Token-Transaktionen') };
   app.innerHTML = `<div class="kopf"><div><h1>Wallet <button id="merken" class="klein">${meine().includes(id) ? t('Im Portfolio') : t('Zum Portfolio')}</button></h1>
       ${w.principal ? `<div class="mono dim">Principal ${esc(w.principal)}</div>` : ''}<div class="mono dim">Account-ID ${esc(w.account)}</div></div></div>
     ${zahlen([['NFTs', num(w.tokens.length)], ['Sammlungen', num(gruppen.length)], ['Wert nach Floor', icp(wert) + ' ICP'],
@@ -260,6 +262,20 @@ async function portfolio(id, reiter = 'nfts') {
       { label: 'NFT', key: 'name', html: r => `<a class="name" href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}${esc(r.name)} #${r.token}</a>` },
       { label: 'Preis ICP', key: 'price', num: 1, html: r => icp(r.price), csv: r => r.price / 1e8 },
       { label: 'Floor', key: 'floor', num: 1, html: r => icp(r.floor), csv: r => r.floor == null ? '' : r.floor / 1e8 },
+    ] });
+  } else if (reiter === 'tokentx') {
+    el.innerHTML = `<p class="dim">${t('Frage die Index-Canister der Token-Ledger ab, das dauert einige Sekunden …')}</p>`;
+    const rows = await get(`/wallet/${encodeURIComponent(id)}/tokentx`);
+    const ich = new Set([w.principal, w.account].filter(Boolean)), rein = r => ich.has((r.to ?? '').split('.')[0]);
+    el.innerHTML = `<p class="dim">${t('Die letzten 100 Transaktionen je Token, direkt aus den Index-Canistern der Ledger.')}${w.principal ? '' : ' ' + t('Mit einer Account-ID nur ICP.')}</p><div id="tt"></div>`;
+    tabelle(el.querySelector('#tt'), { rows, name: 'token-transaktionen-' + kurz(id), filter: r => `${r.symbol} ${r.from} ${r.to}`, cols: [
+      { label: 'Zeit', key: 't', html: r => datum(r.t), csv: r => new Date(r.t).toISOString() },
+      { label: 'Token', key: 'symbol', html: r => `<a href="#/token/${r.ledger}"><b>${esc(r.symbol)}</b></a>` },
+      { label: 'Art', key: 'op', html: r => `<span class="${r.op === 'transfer' ? (rein(r) ? 'auf' : 'ab') : 'dim'}">${t(r.op === 'transfer' ? (rein(r) ? 'Eingang' : 'Ausgang') : r.op)}</span>`, csv: r => r.op },
+      { label: 'Menge', key: 'amount', num: 1, sort: r => Number(r.amount) / 10 ** r.decimals, html: r => betrag(r.amount, r.decimals), csv: r => betrag(r.amount, r.decimals) },
+      { label: 'Von', key: 'from', html: r => wallet(r.from) },
+      { label: 'An', key: 'to', html: r => wallet(r.to) },
+      { label: 'Block', key: 'id', num: 1 },
     ] });
   } else if (reiter === 'erstkaeufe') {
     tabelle(el, { rows: w.primary, name: 'erstkaeufe-' + kurz(id), filter: r => r.name, cols: [
@@ -416,9 +432,62 @@ async function portfolioseite() {
     ] });
 }
 
+// --- Tokens (ICRC-Ledger) ---
+async function tokenliste() {
+  document.title = 'Tokens | Quokka Scout';
+  const rows = await get('/tokens');
+  app.innerHTML = `<h1>Tokens</h1><p class="dim">${t('{0} Token-Ledger. Transaktionen live aus dem Ledger, Halter Stand nftGeek-Abzug.', num(rows.length))}</p><div id="t"></div>`;
+  tabelle(app.querySelector('#t'), { rows, name: 'tokens', filter: r => `${r.symbol} ${r.name} ${r.id}`, cols: [
+    { label: 'Token', key: 'symbol', html: r => `<a class="name" href="#/token/${r.id}"><b>${esc(r.symbol)}</b> <span class="dim">${esc(r.name)}</span></a>` },
+    { label: 'Transaktionen', key: 'log_length', num: 1, sort: r => r.log_length ?? r.archived_tx, html: r => num(r.log_length ?? r.archived_tx) },
+    { label: 'Halter', key: 'holders', num: 1, html: r => num(r.holders) },
+    { label: 'Index', key: 'index_id', html: r => r.index_id ? `<span class="mono dim">${r.index_id}</span>` : '–' },
+    { label: 'Ledger', key: 'id', html: r => `<span class="mono dim">${r.id}</span>` },
+  ] });
+}
+
+async function tokenseite(id, reiter = 'uebersicht') {
+  const l = await get('/ledger/' + id), lv = l.live ?? {};
+  document.title = `${l.symbol} | Quokka Scout`;
+  const R = { uebersicht: 'Übersicht', transaktionen: 'Transaktionen', halter: 'Top-Halter' };
+  app.innerHTML = `<div class="kopf"><div><h1>${esc(l.symbol)}</h1><div class="dim">${esc(l.name)}</div><div class="mono dim">Ledger ${l.id}${l.index_id ? ' · Index ' + l.index_id : ''}</div></div></div>
+    ${zahlen([['Transaktionen', num(lv.log_length ?? l.archived_tx)], ['Umlaufmenge', lv.supply ? betrag(lv.supply, l.decimals) : '–'], ['Halter', num(l.holders)], ['Nachkommastellen', num(l.decimals)]])}
+    ${lv.error ? `<p class="dim">${t('Ledger antwortet nicht')}: ${esc(lv.error.slice(0, 120))}</p>` : ''}
+    <div class="reiter" role="tablist">${Object.entries(R).map(([k, v]) => `<button role="tab" data-r="${k}" aria-selected="${k === reiter}">${t(v)}</button>`).join('')}</div><div id="t"></div>`;
+  app.querySelector('.reiter').onclick = e => { const r = e.target.dataset.r; if (r) location.hash = `#/token/${id}/${r}`; };
+  const tb = app.querySelector('#t'), fmt = v => (v / 10 ** l.decimals).toLocaleString(locale(), { maximumFractionDigits: 0 });
+  if (reiter === 'uebersicht') {
+    tb.innerHTML = `<div class="zwei"><div id="b1"></div><div id="b2"></div></div><div class="zwei"><div id="b3"></div><div id="b4"></div></div>
+      <p class="dim klein">${t('Verläufe bis zum nftGeek-Abzug am 19.12.2026.')}</p>`;
+    const c = l.charts, d = k => c[k].map(([x, y]) => [x, y]);
+    balken(tb.querySelector('#b1'), d('tx'), 1, 'Transaktionen je Tag', num);
+    balken(tb.querySelector('#b2'), d('volume'), 1, 'Volumen je Tag', fmt);
+    balken(tb.querySelector('#b3'), d('uniques'), 1, 'Aktive Konten je Tag', num);
+    balken(tb.querySelector('#b4'), d('accounts_new'), 1, 'Neue Konten je Tag', num);
+  } else if (reiter === 'transaktionen') {
+    tb.innerHTML = `<p class="dim">${t('Die letzten 100 Transaktionen, live aus dem Ledger.')}</p><div id="tt"></div>`;
+    tabelle(tb.querySelector('#tt'), { rows: lv.tx ?? [], name: `${l.symbol}-transaktionen`, filter: r => `${r.from} ${r.to}`, cols: [
+      { label: 'Block', key: 'id', num: 1 },
+      { label: 'Zeit', key: 't', html: r => datum(r.t), csv: r => new Date(r.t).toISOString() },
+      { label: 'Art', key: 'op', html: r => t(r.op) },
+      { label: 'Menge', key: 'amount', num: 1, sort: r => Number(r.amount), html: r => betrag(r.amount, l.decimals), csv: r => betrag(r.amount, l.decimals) },
+      { label: 'Von', key: 'from', html: r => wallet(r.from) },
+      { label: 'An', key: 'to', html: r => wallet(r.to) },
+    ] });
+  } else {
+    tb.innerHTML = `<p class="dim">${t('Stand nftGeek-Abzug 19.12.2026. Die Ledger selbst führen keine Rangliste.')}</p><div id="tt"></div>`;
+    tabelle(tb.querySelector('#tt'), { rows: l.top, name: `${l.symbol}-top-halter`, filter: r => r.account, cols: [
+      { label: 'Rang', key: 'rank', num: 1 },
+      { label: 'Konto', key: 'account', html: r => wallet(r.account) },
+      { label: 'Menge', key: 'amount', num: 1, html: r => (r.amount ?? 0).toLocaleString(locale(), { maximumFractionDigits: 2 }) },
+      { label: 'Anteil', key: 'amount', num: 1, sort: r => r.amount, html: r => lv.supply ? (100 * r.amount / (Number(BigInt(lv.supply)) / 10 ** l.decimals)).toFixed(2) + ' %' : '–' },
+    ] });
+  }
+}
+
 async function route() {
   const [, seite, id, sub] = location.hash.split('?')[0].split('/');
-  const aktiv = seite === 'c' ? '#/sammlungen' : seite === 'w' ? '#/portfolio' : seite ? '#/' + seite : '#/';
+  const aktiv = seite === 'c' ? '#/sammlungen' : seite === 'w' ? '#/portfolio' : seite === 'token' ? '#/tokens' : seite ? '#/' + seite : '#/';
   for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === aktiv ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   app.innerHTML = `<p class="dim">${t('Lade …')}</p>`;
   try {
@@ -427,6 +496,8 @@ async function route() {
     else if (seite === 't' && id && sub) await nft(id, sub);
     else if (seite === 'sammlungen') await sammlungsliste();
     else if (seite === 'snapshot') await snapshotseite();
+    else if (seite === 'tokens') await tokenliste();
+    else if (seite === 'token' && id) await tokenseite(id, sub);
     else if (seite === 'portfolio') await portfolioseite();
     else if (seite === 'feed') await feedseite();
     else await startseite();

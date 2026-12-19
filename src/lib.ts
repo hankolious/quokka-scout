@@ -82,6 +82,30 @@ export function ownerChanges(before: Map<number, string>, owners: { token: numbe
   return owners.filter(o => before.has(o.token) && before.get(o.token) !== o.account).map(o => ({ token: o.token, from: before.get(o.token)!, to: o.account }));
 }
 
+// Token-Transaktionen aus ICP-Index und ICRC-Index-ng in eine Form: Zeit in ms, Beträge als Text (Nat kann groß sein).
+export type TokenTx = { id: string; t: number; op: string; from: string | null; to: string | null; amount: string };
+const hexb = (b: Iterable<number>) => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+// ICRC-Konto als Text: Principal, mit Subaccount als principal.subhex (nur wenn nicht der Standard-Subaccount).
+export const accountText = (a: any): string | null => {
+  if (!a) return null;
+  const sub = a.subaccount?.[0];
+  return sub && Array.from(sub as Iterable<number>).some(x => x !== 0) ? `${text(a.owner)}.${hexb(sub)}` : text(a.owner);
+};
+export function icrcIndexTx(rows: any[]): TokenTx[] {
+  return rows.map(({ id, transaction: x }) => {
+    const op = x.transfer[0] ? 'transfer' : x.mint[0] ? 'mint' : x.burn[0] ? 'burn' : x.approve[0] ? 'approve' : x.kind;
+    const d = x.transfer[0] ?? x.mint[0] ?? x.burn[0] ?? x.approve[0] ?? {};
+    return { id: String(id), t: Number(BigInt(x.timestamp) / 1_000_000n), op, from: accountText(d.from), to: accountText(op === 'approve' ? d.spender : d.to), amount: String(d.amount ?? 0) };
+  });
+}
+export function icpIndexTx(rows: any[]): TokenTx[] {
+  return rows.map(({ id, transaction: x }) => {
+    const [k, d]: [string, any] = Object.entries(x.operation)[0] as any;
+    const ns = x.timestamp[0]?.timestamp_nanos ?? x.created_at_time[0]?.timestamp_nanos ?? 0n;
+    return { id: String(id), t: Number(BigInt(ns) / 1_000_000n), op: k.toLowerCase(), from: d.from ?? null, to: d.to ?? d.spender ?? null, amount: String((d.amount ?? d.allowance)?.e8s ?? 0) };
+  });
+}
+
 // SQL-Literale für Massen-Inserts (Archiv-Import und Indexer).
 const MAX = 90_000; // D1 erlaubt 100 KB je Anweisung
 

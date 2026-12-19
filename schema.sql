@@ -61,3 +61,5 @@ CREATE TABLE IF NOT EXISTS charts (id TEXT NOT NULL, kind TEXT NOT NULL, day INT
 -- Token-Kennzahlen und Top-Halter, Stand nftGeek-Abzug (die Ledger kennen keine Halterzahl und keine Rangliste).
 CREATE TABLE IF NOT EXISTS ledger_stats (id TEXT PRIMARY KEY, holders INTEGER, tx INTEGER, t INTEGER);
 CREATE TABLE IF NOT EXISTS token_holders (ledger TEXT NOT NULL, rank INTEGER NOT NULL, account TEXT, amount REAL, PRIMARY KEY (ledger, rank));
+-- Wie man an die Transaktionen eines Ledgers kommt: index_id (ICRC-106 oder ICP-Index), api = get_transactions | icrc3 | none.
+CREATE TABLE IF NOT EXISTS ledger_meta (id TEXT PRIMARY KEY, index_id TEXT, api TEXT, log_length INTEGER, checked INTEGER);

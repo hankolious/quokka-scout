@@ -1,7 +1,7 @@
 // Quokka Scout: API und Indexer in einem Worker. Lesen per GET /api/..., Indexer per Cron oder POST /api/admin/...
 import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
-import { accountId, extListings, extSales, floor, icrc7Owners, inserts, ownerChanges, tokenIdentifier } from './lib.ts';
+import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, ownerChanges, tokenIdentifier, type TokenTx } from './lib.ts';
 
 type Env = { DB: D1Database; IC_HOST: string; BATCH: string; ADMIN_TOKEN?: string };
 
@@ -90,6 +90,115 @@ async function balances(env: Env, principal: string | null, acc: string) {
   return out.filter(Boolean);
 }
 
+// --- Token-Transaktionen über Index-Canister (dauerhaft on-chain, nichts zu speichern) ---
+const ICP_INDEX = 'qhbym-qaaaa-aaaaa-aaafq-cai';
+const Account = (IDL: any) => IDL.Record({ owner: IDL.Principal, subaccount: IDL.Opt(IDL.Vec(IDL.Nat8)) });
+const icpIndexIdl = ({ IDL }: any) => {
+  const Tokens = IDL.Record({ e8s: IDL.Nat64 }), Ts = IDL.Record({ timestamp_nanos: IDL.Nat64 });
+  const Op = IDL.Variant({
+    Approve: IDL.Record({ fee: Tokens, from: IDL.Text, allowance: Tokens, expires_at: IDL.Opt(Ts), spender: IDL.Text, expected_allowance: IDL.Opt(Tokens) }),
+    Burn: IDL.Record({ from: IDL.Text, amount: Tokens, spender: IDL.Opt(IDL.Text) }),
+    Mint: IDL.Record({ to: IDL.Text, amount: Tokens }),
+    Transfer: IDL.Record({ to: IDL.Text, fee: Tokens, from: IDL.Text, amount: Tokens, spender: IDL.Opt(IDL.Text) }),
+  });
+  const Tx = IDL.Record({ memo: IDL.Nat64, icrc1_memo: IDL.Opt(IDL.Vec(IDL.Nat8)), operation: Op, created_at_time: IDL.Opt(Ts), timestamp: IDL.Opt(Ts) });
+  return IDL.Service({ get_account_identifier_transactions: IDL.Func([IDL.Record({ max_results: IDL.Nat64, start: IDL.Opt(IDL.Nat64), account_identifier: IDL.Text })],
+    [IDL.Variant({ Ok: IDL.Record({ balance: IDL.Nat64, transactions: IDL.Vec(IDL.Record({ id: IDL.Nat64, transaction: Tx })), oldest_tx_id: IDL.Opt(IDL.Nat64) }), Err: IDL.Record({ message: IDL.Text }) })], ['query']) });
+};
+const icrcTxType = (IDL: any) => {
+  const A = Account(IDL), M = IDL.Opt(IDL.Vec(IDL.Nat8)), T = IDL.Opt(IDL.Nat64);
+  return IDL.Record({
+    burn: IDL.Opt(IDL.Record({ from: A, memo: M, created_at_time: T, amount: IDL.Nat, spender: IDL.Opt(A) })),
+    kind: IDL.Text,
+    mint: IDL.Opt(IDL.Record({ to: A, memo: M, created_at_time: T, amount: IDL.Nat })),
+    approve: IDL.Opt(IDL.Record({ fee: IDL.Opt(IDL.Nat), from: A, memo: M, created_at_time: T, amount: IDL.Nat, expected_allowance: IDL.Opt(IDL.Nat), expires_at: T, spender: A })),
+    timestamp: IDL.Nat64,
+    transfer: IDL.Opt(IDL.Record({ to: A, fee: IDL.Opt(IDL.Nat), from: A, memo: M, created_at_time: T, amount: IDL.Nat, spender: IDL.Opt(A) })),
+  });
+};
+const icrcIndexIdl = ({ IDL }: any) => IDL.Service({ get_account_transactions: IDL.Func([IDL.Record({ max_results: IDL.Nat, start: IDL.Opt(IDL.Nat), account: Account(IDL) })],
+  [IDL.Variant({ Ok: IDL.Record({ balance: IDL.Nat, transactions: IDL.Vec(IDL.Record({ id: IDL.Nat, transaction: icrcTxType(IDL) })), oldest_tx_id: IDL.Opt(IDL.Nat) }), Err: IDL.Record({ message: IDL.Text }) })], ['query']) });
+
+// Letzte Transaktionen eines Kontos über alle Ledger mit Index. Mit Account-ID nur ICP (die anderen kennen nur Principals).
+async function tokenTxs(env: Env, principal: string | null, acc: string, per = 100) {
+  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const { results } = await env.DB.prepare('SELECT l.id, l.symbol, l.decimals, m.index_id FROM ledgers l LEFT JOIN ledger_meta m ON m.id=l.id').all<any>();
+  const out = await Promise.all(results.map(async (l): Promise<(TokenTx & { ledger: string; symbol: string; decimals: number })[]> => {
+    try {
+      let rows: TokenTx[] = [];
+      if (l.id === ICP_LEDGER) {
+        const r: any = await (Actor.createActor(icpIndexIdl, { agent, canisterId: ICP_INDEX }) as any).get_account_identifier_transactions({ max_results: BigInt(per), start: [], account_identifier: acc });
+        rows = r.Ok ? icpIndexTx(r.Ok.transactions) : [];
+      } else if (principal && l.index_id) {
+        const r: any = await (Actor.createActor(icrcIndexIdl, { agent, canisterId: l.index_id }) as any).get_account_transactions({ max_results: BigInt(per), start: [], account: { owner: Principal.fromText(principal), subaccount: [] } });
+        rows = r.Ok ? icrcIndexTx(r.Ok.transactions) : [];
+      }
+      return rows.map(x => ({ ...x, ledger: l.id, symbol: l.symbol, decimals: l.decimals }));
+    } catch { return []; }
+  }));
+  return out.flat().sort((a, b) => b.t - a.t);
+}
+
+// Letzte Transaktionen eines Ledgers live. ICRC: get_transactions über die Blöcke im Ledger selbst (die neuesten liegen
+// dort, ältere in Archiv-Canistern). ICP: query_blocks.
+const icrcLedgerIdl = ({ IDL }: any) => IDL.Service({
+  get_transactions: IDL.Func([IDL.Record({ start: IDL.Nat, length: IDL.Nat })], [IDL.Record({ log_length: IDL.Nat, first_index: IDL.Nat, transactions: IDL.Vec(icrcTxType(IDL)) })], ['query']),
+  icrc1_total_supply: IDL.Func([], [IDL.Nat], ['query']),
+});
+const icpLedgerIdl = ({ IDL }: any) => {
+  const Tokens = IDL.Record({ e8s: IDL.Nat64 }), B = IDL.Vec(IDL.Nat8), Ts = IDL.Record({ timestamp_nanos: IDL.Nat64 });
+  const Op = IDL.Variant({
+    Approve: IDL.Record({ fee: Tokens, from: B, allowance_e8s: IDL.Int, allowance: Tokens, expected_allowance: IDL.Opt(Tokens), expires_at: IDL.Opt(Ts), spender: B }),
+    Burn: IDL.Record({ from: B, amount: Tokens, spender: IDL.Opt(B) }),
+    Mint: IDL.Record({ to: B, amount: Tokens }),
+    Transfer: IDL.Record({ to: B, fee: Tokens, from: B, amount: Tokens, spender: IDL.Opt(IDL.Vec(IDL.Nat8)) }),
+  });
+  const Block = IDL.Record({ transaction: IDL.Record({ memo: IDL.Nat64, icrc1_memo: IDL.Opt(B), operation: IDL.Opt(Op), created_at_time: Ts }), timestamp: Ts, parent_hash: IDL.Opt(B) });
+  return IDL.Service({
+    query_blocks: IDL.Func([IDL.Record({ start: IDL.Nat64, length: IDL.Nat64 })], [IDL.Record({ chain_length: IDL.Nat64, first_block_index: IDL.Nat64, blocks: IDL.Vec(Block), certificate: IDL.Opt(B), archived_blocks: IDL.Vec(IDL.Reserved) })], ['query']),
+    icrc1_total_supply: IDL.Func([], [IDL.Nat], ['query']),
+  });
+};
+async function ledgerLive(env: Env, id: string, n = 100) {
+  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const hex = (b: any) => Array.from(b as Iterable<number>, x => x.toString(16).padStart(2, '0')).join('');
+  if (id === ICP_LEDGER) {
+    const a: any = Actor.createActor(icpLedgerIdl, { agent, canisterId: id });
+    const head = await a.query_blocks({ start: 0n, length: 0n }), len = head.chain_length;
+    const r = await a.query_blocks({ start: len > BigInt(n) ? len - BigInt(n) : 0n, length: BigInt(n) });
+    const tx = r.blocks.map((b: any, i: number) => {
+      const [k, d]: [string, any] = Object.entries(b.transaction.operation[0] ?? { none: {} })[0] as any;
+      return { id: String(r.first_block_index + BigInt(i)), t: Number(b.timestamp.timestamp_nanos / 1_000_000n), op: k.toLowerCase(), from: d.from ? hex(d.from) : null, to: d.to ? hex(d.to) : d.spender ? hex(d.spender) : null, amount: String((d.amount ?? d.allowance)?.e8s ?? 0) };
+    });
+    return { log_length: Number(len), supply: String(await a.icrc1_total_supply()), tx: tx.reverse() };
+  }
+  const a: any = Actor.createActor(icrcLedgerIdl, { agent, canisterId: id });
+  const head = await a.get_transactions({ start: 0n, length: 0n }), len = head.log_length;
+  const r = await a.get_transactions({ start: len > BigInt(n) ? len - BigInt(n) : 0n, length: BigInt(n) });
+  const tx = icrcIndexTx(r.transactions.map((x: any, i: number) => ({ id: r.first_index + BigInt(i), transaction: x })));
+  return { log_length: Number(len), supply: String(await a.icrc1_total_supply()), tx: tx.reverse() };
+}
+
+// Ledger einmal abtasten: Index-Canister (ICRC-106) und welche Abfrage die Blöcke liefert. Für /api/admin/ledgers.
+async function probeLedgers(env: Env) {
+  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const { results } = await env.DB.prepare('SELECT id FROM ledgers').all<any>();
+  const i106 = ({ IDL }: any) => IDL.Service({ icrc106_get_index_principal: IDL.Func([], [IDL.Variant({ Ok: IDL.Principal, Err: IDL.Reserved })], ['query']) });
+  const gt = ({ IDL }: any) => IDL.Service({ get_transactions: IDL.Func([IDL.Record({ start: IDL.Nat, length: IDL.Nat })], [IDL.Record({ log_length: IDL.Nat })], ['query']) });
+  const i3 = ({ IDL }: any) => IDL.Service({ icrc3_get_blocks: IDL.Func([IDL.Vec(IDL.Record({ start: IDL.Nat, length: IDL.Nat }))], [IDL.Record({ log_length: IDL.Nat })], ['query']) });
+  const rows = await Promise.all(results.map(async ({ id }) => {
+    let index_id: string | null = id === ICP_LEDGER ? ICP_INDEX : null, api = 'none', n: bigint | null = null;
+    if (!index_id) try { const r: any = await (Actor.createActor(i106, { agent, canisterId: id }) as any).icrc106_get_index_principal(); index_id = r.Ok?.toText() ?? null; } catch { /* kein ICRC-106 */ }
+    if (id === ICP_LEDGER) { n = (await (Actor.createActor(icpLedgerIdl, { agent, canisterId: id }) as any).query_blocks({ start: 0n, length: 0n })).chain_length; api = 'query_blocks'; }
+    else try { n = (await (Actor.createActor(gt, { agent, canisterId: id }) as any).get_transactions({ start: 0n, length: 0n })).log_length; api = 'get_transactions'; } catch {
+      try { n = (await (Actor.createActor(i3, { agent, canisterId: id }) as any).icrc3_get_blocks([{ start: 0n, length: 0n }])).log_length; api = 'icrc3'; } catch { /* kein ICRC-Ledger */ }
+    }
+    return [id, index_id, api, n == null ? null : Number(n), Date.now()];
+  }));
+  await env.DB.batch(inserts('INSERT OR REPLACE INTO ledger_meta (id,index_id,api,log_length,checked)', rows).map(x => env.DB.prepare(x)));
+  return { ledgers: rows.length, index: rows.filter(r => r[1]).length, get_transactions: rows.filter(r => r[2] === 'get_transactions').length, icrc3: rows.filter(r => r[2] === 'icrc3').length };
+}
+
 const tryCall = async <T>(p: Promise<T>): Promise<T | null> => { try { return await p; } catch (e) { console.error(String(e).slice(0, 300)); return null; } };
 
 // Eine Sammlung vom Mainnet holen (nur Query-Calls) und in D1 schreiben. Gibt gezählte Zeilen zurück.
@@ -176,6 +285,7 @@ async function api(req: Request, env: Env): Promise<Response> {
   if (req.method === 'POST' && what === 'admin') {
     if (!env.ADMIN_TOKEN || req.headers.get('authorization') !== `Bearer ${env.ADMIN_TOKEN}`) return json({ error: 'forbidden' }, 403);
     if (id === 'cron') return json(await cron(env));
+    if (id === 'ledgers') return json(await probeLedgers(env));
     const cid = url.searchParams.get('cid') ?? '';
     if (!isPrincipal(cid)) return json({ error: 'cid' }, 400);
     if (id === 'add') {
@@ -279,6 +389,20 @@ async function api(req: Request, env: Env): Promise<Response> {
     if (!c) return json({ error: 'not found' }, 404);
     return json({ collection: c, token: t, owner, listing, ...(media ?? {}), history });
   }
+  if (what === 'tokens') return json(await all(`SELECT l.id, l.symbol, l.name, l.decimals, m.index_id, m.api, m.log_length, s.holders, s.tx archived_tx
+    FROM ledgers l LEFT JOIN ledger_meta m ON m.id=l.id LEFT JOIN ledger_stats s ON s.id=l.id ORDER BY coalesce(m.log_length, s.tx, 0) DESC`));
+  if (what === 'ledger' && id && isPrincipal(id)) {
+    const l: any = await db.prepare(`SELECT l.*, m.index_id, m.api, s.holders, s.tx archived_tx, s.t archived_at FROM ledgers l
+      LEFT JOIN ledger_meta m ON m.id=l.id LEFT JOIN ledger_stats s ON s.id=l.id WHERE l.id=?`).bind(id).first();
+    if (!l) return json({ error: 'not found' }, 404);
+    const [charts, top, live] = await Promise.all([
+      all('SELECT kind, day, v FROM charts WHERE id=? ORDER BY day', id),
+      all('SELECT rank, account, amount FROM token_holders WHERE ledger=? ORDER BY rank LIMIT 500', id),
+      ledgerLive(env, id).catch(e => ({ error: String(e).slice(0, 200) })),
+    ]);
+    const reihe = (k: string) => (charts as any[]).filter(r => r.kind === k).map(r => [r.day, r.v]);
+    return json({ ...l, charts: { tx: reihe('tx'), volume: reihe('volume'), uniques: reihe('uniques'), accounts_new: reihe('accounts_new') }, top, live });
+  }
   if (what === 'snapshot') {
     // Halter über mehrere Sammlungen (z. B. für Airdrops): je Konto die Anzahl je Sammlung.
     const ids = (url.searchParams.get('ids') ?? '').split(',').filter(isPrincipal).slice(0, 20);
@@ -295,6 +419,14 @@ async function api(req: Request, env: Env): Promise<Response> {
   if (what === 'wallet' && id) {
     // Principal oder Account-ID. Beim Principal auch die Account-ID des Standard-Subaccounts suchen.
     const principal = isPrincipal(id) ? id : null, acc = principal ? accountId(id) : id.toLowerCase();
+    if (sub === 'tokentx') {
+      const cache = (caches as any).default as Cache, key = new Request(url.toString());
+      const hit = await cache.match(key);
+      if (hit) return hit;
+      const res = new Response(JSON.stringify(await tokenTxs(env, principal, acc)), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' } });
+      await cache.put(key, res.clone());
+      return res;
+    }
     if (sub === 'tokens') {
       // 117 Ledger dauern lokal ~12 s, deshalb 5 Minuten im Cache.
       const cache = (caches as any).default as Cache, key = new Request(url.toString());

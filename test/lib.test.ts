@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Principal } from '@icp-sdk/core/principal';
-import { accountId, extListings, extSales, floor, icrc7Owners, ownerChanges, tokenIdentifier, tokenIndex } from '../src/lib.ts';
+import { accountId, accountText, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, ownerChanges, tokenIdentifier, tokenIndex } from '../src/lib.ts';
 
 const POKED = 'bzsui-sqaaa-aaaah-qce2a-cai';
 
@@ -48,4 +48,25 @@ test('ICRC-7 Besitzer: fehlende Token fallen raus, Account-ID wird berechnet', (
 test('Besitzerwechsel: nur geänderte Token, neue und verschwundene nicht', () => {
   const before = new Map([[1, 'a'], [2, 'b'], [3, 'c']]);
   assert.deepEqual(ownerChanges(before, [{ token: 1, account: 'a' }, { token: 2, account: 'x' }, { token: 4, account: 'y' }]), [{ token: 2, from: 'b', to: 'x' }]);
+});
+
+// Echte Antwort des ICP-Index (qhbym) für Hanks Account, Transaktion 38227339, am 19.12.2026 abgefragt.
+test('ICP-Index: Transfer in die einheitliche Form', () => {
+  const [x] = icpIndexTx([{ id: 38227339n, transaction: { memo: 0n, icrc1_memo: [], created_at_time: [], timestamp: [{ timestamp_nanos: 1788745775046000000n }],
+    operation: { Transfer: { to: '84d4112aa4b62fecc3d8a56d19119547ddc7729c316652b3acfc04fdd5b46202', fee: { e8s: 10000n }, from: '26b8e2beb1bb9f6de4d9594064beb41778367babbd5c97504643f62f141ce7e0', amount: { e8s: 443719251n }, spender: [] } } } }]);
+  assert.deepEqual(x, { id: '38227339', t: 1788745775046, op: 'transfer', from: '26b8e2beb1bb9f6de4d9594064beb41778367babbd5c97504643f62f141ce7e0', to: '84d4112aa4b62fecc3d8a56d19119547ddc7729c316652b3acfc04fdd5b46202', amount: '443719251' });
+});
+
+test('ICRC-Index: Mint und Transfer, Subaccount als principal.hex, große Beträge als Text', () => {
+  const P = Principal.fromText('rypm6-ztvpz-aqr5r-4jpsy-gmh53-jwcir-uhjdi-x7x5n-qqmdr-zsmyd-oae'), sub = new Array(32).fill(0); sub[31] = 1;
+  const none = { burn: [], mint: [], approve: [], transfer: [] };
+  const rows = icrcIndexTx([
+    { id: 7n, transaction: { ...none, kind: 'mint', timestamp: 2_000_000n, mint: [{ to: { owner: P, subaccount: [] }, amount: 10n ** 30n, memo: [], created_at_time: [] }] } },
+    { id: 8n, transaction: { ...none, kind: 'transfer', timestamp: 3_000_000n, transfer: [{ from: { owner: P, subaccount: [sub] }, to: { owner: P, subaccount: [new Array(32).fill(0)] }, amount: 5n, fee: [], memo: [], created_at_time: [], spender: [] }] } },
+  ]);
+  assert.deepEqual(rows.map(r => [r.op, r.t, r.from, r.to, r.amount]), [
+    ['mint', 2, null, P.toText(), '1000000000000000000000000000000'],
+    ['transfer', 3, P.toText() + '.' + '00'.repeat(31) + '01', P.toText(), '5'],
+  ]);
+  assert.equal(accountText(null), null);
 });
