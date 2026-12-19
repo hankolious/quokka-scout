@@ -337,11 +337,30 @@ const was = r => r.kind === 'sold' ? `<span class="auf">●</span> ${t('Verkauft
   : r.kind === 'up' ? `<span class="auf">↑</span> ${t('Preis rauf von {0} auf {1} ICP', icp(r.old), icp(r.price))}`
   : r.kind === 'removed' ? `<span class="dim">✕</span> ${t('Listing zurückgezogen')}`
   : `<span class="${r.price < r.old ? 'ab' : 'auf'}">${r.price < r.old ? '↓' : '↑'}</span> ${t(r.price < r.old ? 'Floor runter! Neuer Floor: {0} ICP' : 'Floor rauf! Neuer Floor: {0} ICP', icp(r.price))} ${prozent(r.price, r.old)}`;
-const ereignis = r => `<li><a href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}</a>
+const ereignis = r => `<li data-t="${r.t}"><a href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}</a>
   <div><span class="dim">${Date.now() - r.t < 864e5 ? uhr(r.t) : zeit(r.t)}</span> <a href="#/c/${r.cid}">${esc(r.name)}</a> #${nr(r.cid, r.token)}<br>${was(r)}</div></li>`;
 // Läuft nur, solange die Seite offen ist, die das Element enthält.
-function liveNeu(el, url, filter = () => true) {
-  const id = setInterval(async () => { if (!el.isConnected) return clearInterval(id); el.innerHTML = (await get(url)).filter(filter).map(ereignis).join(''); }, 30_000);
+// Neue Einträge oben einfügen statt alles neu zu zeichnen, so laden die vorhandenen Bilder nicht nochmal. max kürzt die Liste.
+function liveNeu(el, url, filter = () => true, max = 0) {
+  let oben = Math.max(0, ...[...el.querySelectorAll('li[data-t]')].map(li => +li.dataset.t));
+  const id = setInterval(async () => {
+    if (!el.isConnected) return clearInterval(id);
+    const neu = (await get(url)).filter(r => filter(r) && r.t > oben);
+    if (!neu.length) return;
+    oben = Math.max(oben, ...neu.map(r => r.t));
+    el.insertAdjacentHTML('afterbegin', neu.map(ereignis).join(''));
+    while (max && el.querySelectorAll('li:not([hidden])').length > max) el.querySelector('li:not([hidden]):last-of-type')?.remove();
+  }, 30_000);
+}
+// Wartet, bis alle Bilder in els geladen oder fehlgeschlagen sind, höchstens 15 s.
+// Wartet, bis alle Bilder in els fertig sind (auch Ersatzbilder nach einem 404 der Vorschau), höchstens 15 s.
+async function bilderFertig(els) {
+  const bis = Date.now() + 15_000;
+  while (Date.now() < bis) {
+    const offen = els.flatMap(e => [...e.querySelectorAll('img')]).filter(i => !i.complete);
+    if (!offen.length) return;
+    await Promise.race([new Promise(r => setTimeout(r, 500)), ...offen.map(i => new Promise(r => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); }))]);
+  }
 }
 const prozent = (a, b) => !b ? (a ? `<span class="neu">${t('neu')}</span>` : '–') : `<span class="${a >= b ? 'auf' : 'ab'}">${a >= b ? '+' : ''}${Math.round(100 * (a - b) / b)} %</span>`;
 
@@ -384,22 +403,44 @@ async function startseite() {
   ] });
   // CSV-Leiste in die Überschrift, damit beide Spalten oben gleich hoch anfangen.
   app.querySelector('h2.mit-leiste').append(app.querySelector('#trend .leiste'));
-  liveNeu(app.querySelector('#live'), '/live?limit=10');
+  liveNeu(app.querySelector('#live'), '/live?limit=10', undefined, 10);
   balken(app.querySelector('#b1'), daily, 2, 'Volumen je Tag in ICP', v => icp(v));
   balken(app.querySelector('#b2'), daily, 1, 'Verkäufe je Tag', num);
 }
 
 let feedArt = '';
+const SEITE = 20;
 async function feedseite() {
   document.title = t('Live-Feed') + ' | Quokka Scout';
   const A = { '': 'Alle', sold: 'Verkäufe', listed: 'Gelistet', preis: 'Preisänderungen', removed: 'Zurückgezogen', floor: 'Floor' };
   const passt = r => !feedArt || r.kind === feedArt || (feedArt === 'preis' && (r.kind === 'up' || r.kind === 'down'));
-  const rows = await get('/live?limit=500');
+  const rows = (await get('/live?limit=500')).filter(passt);
   app.innerHTML = `<h1>${t('Live-Feed')}</h1><p class="dim">${t('Verkäufe und Listing-Änderungen über alle Sammlungen, aktualisiert alle 30 Sekunden.')}</p>
     <div class="reiter" role="tablist">${Object.entries(A).map(([k, v]) => `<button role="tab" data-a="${k}" aria-selected="${k === feedArt}">${t(v)}</button>`).join('')}</div>
-    <ul class="liste" id="live">${rows.filter(passt).map(ereignis).join('') || `<li class="dim">${t('Keine Einträge')}</li>`}</ul>`;
+    <ul class="liste" id="live">${rows.slice(0, SEITE).map(ereignis).join('').replaceAll('loading="lazy"', 'loading="eager"') || `<li class="dim">${t('Keine Einträge')}</li>`}</ul>
+    <button class="knopf mehr" ${rows.length > SEITE ? '' : 'hidden'}>${t('Mehr zeigen')}</button>`;
   app.querySelector('.reiter').onclick = e => { if (e.target.dataset.a != null) { feedArt = e.target.dataset.a; route(); } };
-  liveNeu(app.querySelector('#live'), '/live?limit=500', passt);
+  const ul = app.querySelector('#live'), mehr = app.querySelector('.mehr');
+  let gezeigt = SEITE, geladen = SEITE;
+  mehr.onclick = () => {
+    gezeigt += SEITE;
+    for (const li of [...ul.querySelectorAll('li[hidden]')].slice(0, SEITE)) li.hidden = false;
+    // Noch nicht vorgeladen: direkt anhängen, der Hintergrund macht danach weiter.
+    if (geladen < Math.min(gezeigt, rows.length)) { ul.insertAdjacentHTML('beforeend', rows.slice(geladen, gezeigt).map(ereignis).join('')); geladen = Math.min(gezeigt, rows.length); }
+    mehr.hidden = gezeigt >= rows.length;
+  };
+  // Erst die sichtbaren 20 Bilder, dann im Hintergrund je 20 weitere vorladen (versteckt, eager), damit „Mehr zeigen“ sofort da ist.
+  (async () => {
+    await bilderFertig([ul]);
+    while (geladen < rows.length && ul.isConnected) {
+      const tmp = document.createElement('ul');
+      tmp.innerHTML = rows.slice(geladen, geladen + SEITE).map(ereignis).join('').replaceAll('loading="lazy"', 'loading="eager"');
+      const neu = [...tmp.children];
+      for (const li of neu) { li.hidden = geladen >= gezeigt; ul.append(li); geladen++; }
+      await bilderFertig(neu);
+    }
+  })();
+  liveNeu(ul, '/live?limit=' + SEITE, passt);
 }
 
 // --- Halter-Snapshot über mehrere Sammlungen (z. B. für Airdrops) ---
