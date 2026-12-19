@@ -47,6 +47,15 @@ Ohne `ADMIN_TOKEN` sind die Admin-Routen gesperrt.
 `/api/wallet/<id>/tokentx`, `/api/tokens`, `/api/ledger/<ledger>`, `/api/snapshot?ids=a,b`, `/api/collection/<id>/stats|nfts|primary`,
 `/api/img/<canister>/<index>` (Bild-Rückfall, siehe unten).
 
+## Vorschaubilder
+
+`thumbs.ts` rechnet je Bild ein WebP (max. 256 px, Animation bleibt) und legt es in R2 ab (`THUMBS`). Raster und Karten
+laden `/api/thumb/<canister>/<index>`, bei 404 das Original. Gleiche Quelladressen liegen nur einmal unter `u/<sha256>`.
+Lokal: `ADMIN_TOKEN=... node thumbs.ts http://localhost:8790/api top:20 <canister> ...` (fortsetzbar).
+Alles: rund 1,82 Mio. Bilder (227.424 verschiedene Adressen aus dem Abzug plus 1.591.325 EXT-Token ohne Adresse),
+geschätzt 25 bis 35 GB, bei 8 parallel rund 4,6 Bilder je Sekunde, also etwa 5 Tage. Passt nicht auf den Mac (14 GB frei),
+gehört direkt in einen R2-Bucket in der Cloud.
+
 ## Was nach dem Ende von nftGeek weiter protokolliert wird
 
 Der Cron (`*/5`, lokal per `POST /api/admin/cron`) schreibt:
