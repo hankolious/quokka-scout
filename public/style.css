@@ -91,3 +91,14 @@ nav a[aria-current="page"] { color: var(--text); }
 .knopf { display: inline-block; }
 @media (max-width: 800px) { .zwei { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { nav { order: 3; } }
+
+.gruppe h2 { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+.gruppe h2 span { font-size: 13px; font-weight: 400; }
+.nft { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.gross img, .gross video { width: 100%; border-radius: 12px; background: var(--panel); display: block; }
+.zahl b a { font-size: 14px; }
+p.klein { font-size: 12px; margin-top: -4px; }
+@media (max-width: 800px) { .nft { grid-template-columns: 1fr; } }
+.mehr[hidden] { display: none; }
+.zahl b .auf, .zahl b .ab { display: inline; font-size: inherit; }
+.zahl b .auf { color: var(--up); } .zahl b .ab { color: var(--down); }

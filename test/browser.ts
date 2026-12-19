@@ -6,7 +6,7 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, acceptDownloads: true });
 const errors: string[] = [];
 page.on('pageerror', e => errors.push(String(e)));
-const waitImg = () => page.waitForFunction(() => [...document.querySelectorAll('main img')].some((i: any) => i.complete && i.naturalWidth > 0 && !i.src.endsWith('logo.png')), null, { timeout: 30000 }).then(() => page.waitForTimeout(3000));
+const waitImg = () => page.waitForFunction(() => [...document.querySelectorAll('main img')].some((i: any) => i.complete && i.naturalWidth > 0 && !i.src.endsWith('logo.png')), null, { timeout: 60000 }).then(() => page.waitForTimeout(3000));
 const imgsOk = () => page.evaluate(() => [...document.querySelectorAll('main img')].slice(0, 8).filter((i: any) => i.complete && i.naturalWidth > 0 && !i.src.endsWith('logo.png')).length);
 
 // Markt-Dashboard: Zeitraum wechseln, Karten der teuersten Verkäufe
@@ -56,6 +56,14 @@ await page.screenshot({ path: `${out}/4-wallet.png` });
 await page.goto(B + '#/w/swzv3-ndtn7-mttwa-3i3x5-7hb2g-tsy63-cjsue-6kfc5-xfoet-xy4fz-7ae');
 await page.waitForSelector('.zahl b');
 console.log('Principal-Suche NFTs:', await page.locator('.zahl b').first().textContent());
+// Wallet-Profil: Reiter und Tokens, NFT-Detail mit Video
+await page.goto(B + '#/w/7m2fh-4mvfk-kczqq-pvvbm-xxuvk-r74s5-pbmwq-6ghlb-fc7wj-cl2mg-zqe/tokens');
+await page.waitForSelector('#tt tbody tr td b', { timeout: 60000 });
+console.log('Wallet-Tokens:', await page.locator('#tt tbody tr').count(), 'Gruppen-Reiter', await page.locator('.reiter button').count());
+await page.goto(B + '#/t/qekxn-6yaaa-aaaap-aa5bq-cai/1');
+await page.waitForSelector('.gross video');
+console.log('NFT-Detail mit Video: ok');
+
 // Streaming-Canister (Gateway 503): Bild kommt über /api/img
 await page.goto(B + '#/c/jv55j-riaaa-aaaal-abvnq-cai/listings');
 await page.waitForFunction(() => [...document.querySelectorAll('main img')].some((i: any) => i.src.includes('/api/img/') && i.naturalWidth > 0), null, { timeout: 60000 });

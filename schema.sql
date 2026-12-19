@@ -41,3 +41,5 @@ CREATE TABLE IF NOT EXISTS media (
   PRIMARY KEY (cid, token)
 );
 CREATE INDEX IF NOT EXISTS sales_time ON sales (t);
+-- Fungible Tokens (ICRC-1-Ledger) aus dem nftGeek-Abzug, für die Salden einer Wallet.
+CREATE TABLE IF NOT EXISTS ledgers (id TEXT PRIMARY KEY, symbol TEXT, name TEXT, decimals INTEGER);

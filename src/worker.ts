@@ -58,10 +58,36 @@ async function image(env: Env, cid: string, token: number): Promise<Response> {
     for (let tok = s.token; tok && size < MAX_BYTES;) { const c = await cb[method](tok); parts.push(Uint8Array.from(c.body)); size += c.body.length; tok = c.token[0]; }
   }
   const type = r.headers.find(([k]: string[]) => k.toLowerCase() === 'content-type')?.[1] ?? 'application/octet-stream';
-  if (!/^(image|video)\//.test(type)) return new Response('not media', { status: 415 });
   const body = new Uint8Array(size);
   let o = 0; for (const x of parts) { body.set(x, o); o += x.length; }
+  // Manche Canister liefern nur eine HTML-Hülle mit <img src="..."> (IPFS, anderer Canister): dorthin weiterleiten.
+  if (/text\/html/.test(type)) {
+    const src = new TextDecoder().decode(body.subarray(0, 20_000)).match(/<(?:img|video|source)[^>]+src=['"](https:\/\/[^'"]+)['"]/i)?.[1];
+    return src ? new Response(null, { status: 302, headers: { location: src, 'cache-control': 'public, max-age=604800' } }) : new Response('not media', { status: 415 });
+  }
+  if (!/^(image|video)\//.test(type)) return new Response('not media', { status: 415 });
   return new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=604800, immutable', 'access-control-allow-origin': '*' } });
+}
+
+// Salden über alle bekannten ICRC-1-Ledger. Mit Account-ID statt Principal geht nur der ICP-Ledger (account_balance).
+const ICP_LEDGER = 'ryjl3-tyaaa-aaaaa-aaaba-cai';
+async function balances(env: Env, principal: string | null, acc: string) {
+  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const { results } = await env.DB.prepare('SELECT id, symbol, name, decimals FROM ledgers').all<any>();
+  const out = await Promise.all(results.filter(l => principal || l.id === ICP_LEDGER).map(async l => {
+    try {
+      let bal: bigint;
+      if (principal) {
+        const a: any = Actor.createActor(({ IDL }: any) => IDL.Service({ icrc1_balance_of: IDL.Func([IDL.Record({ owner: IDL.Principal, subaccount: IDL.Opt(IDL.Vec(IDL.Nat8)) })], [IDL.Nat], ['query']) }), { agent, canisterId: l.id });
+        bal = await a.icrc1_balance_of({ owner: Principal.fromText(principal), subaccount: [] });
+      } else {
+        const a: any = Actor.createActor(({ IDL }: any) => IDL.Service({ account_balance: IDL.Func([IDL.Record({ account: IDL.Vec(IDL.Nat8) })], [IDL.Record({ e8s: IDL.Nat64 })], ['query']) }), { agent, canisterId: l.id });
+        bal = (await a.account_balance({ account: Array.from(acc.match(/../g) ?? [], h => parseInt(h, 16)) })).e8s;
+      }
+      return bal > 0n ? { ...l, balance: bal.toString() } : null;
+    } catch { return null; }
+  }));
+  return out.filter(Boolean);
 }
 
 const tryCall = async <T>(p: Promise<T>): Promise<T | null> => { try { return await p; } catch (e) { console.error(String(e).slice(0, 300)); return null; } };
@@ -210,14 +236,42 @@ async function api(req: Request, env: Env): Promise<Response> {
     if (sub === 'snapshot') return json(await all('SELECT x.token,account,principal,m.thumb,m.url media FROM owners x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=? ORDER BY x.token LIMIT ? OFFSET ?', id, limit, offset));
     if (sub === 'floor') return json((await all('SELECT t,c FROM floor_history WHERE cid=? ORDER BY t', id)).map((r: any) => [r.t, r.c]));
   }
+  if (what === 'token' && id && /^\d+$/.test(sub ?? '')) {
+    const t = Number(sub);
+    const [c, owner, listing, media, history] = await Promise.all([
+      db.prepare('SELECT id,name,interface,floor,supply,sales FROM collections WHERE id=?').bind(id).first(),
+      db.prepare('SELECT account,principal FROM owners WHERE cid=? AND token=?').bind(id, t).first(),
+      db.prepare('SELECT price,seller,t FROM listings WHERE cid=? AND token=?').bind(id, t).first(),
+      db.prepare('SELECT thumb,url media FROM media WHERE cid=? AND token=?').bind(id, t).first(),
+      all('SELECT t,price,price_usd,buyer,seller FROM sales WHERE cid=? AND token=? ORDER BY t DESC', id, t),
+    ]);
+    if (!c) return json({ error: 'not found' }, 404);
+    return json({ collection: c, token: t, owner, listing, ...(media ?? {}), history });
+  }
   if (what === 'wallet' && id) {
     // Principal oder Account-ID. Beim Principal auch die Account-ID des Standard-Subaccounts suchen.
-    const acc = isPrincipal(id) ? accountId(id) : id.toLowerCase();
-    const tokens = await all(`SELECT o.cid, o.token, c.name, c.floor, m.thumb, m.url media FROM owners o JOIN collections c ON c.id=o.cid
-      LEFT JOIN media m ON m.cid=o.cid AND m.token=o.token WHERE o.account IN (?1, ?2) OR o.principal=?1 ORDER BY c.floor DESC NULLS LAST, o.cid, o.token LIMIT 5000`, id, acc);
-    const activity = await all(`SELECT s.cid, c.name, s.token, s.t, s.price, CASE WHEN s.buyer IN (?1,?2) THEN 'kauf' ELSE 'verkauf' END kind
-      FROM sales s JOIN collections c ON c.id=s.cid WHERE s.buyer IN (?1,?2) OR s.seller IN (?1,?2) ORDER BY s.t DESC LIMIT 500`, id, acc);
-    return json({ query: id, account: acc, tokens, activity });
+    const principal = isPrincipal(id) ? id : null, acc = principal ? accountId(id) : id.toLowerCase();
+    if (sub === 'tokens') {
+      // 117 Ledger dauern lokal ~12 s, deshalb 5 Minuten im Cache.
+      const cache = (caches as any).default as Cache, key = new Request(url.toString());
+      const hit = await cache.match(key);
+      if (hit) return hit;
+      const res = new Response(JSON.stringify(await balances(env, principal, acc)), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' } });
+      await cache.put(key, res.clone());
+      return res;
+    }
+    const W = '(?1, ?2)';
+    const [tokens, activity, bought, sold, listed] = await Promise.all([
+      all(`SELECT o.cid, o.token, c.name, c.interface, c.floor, m.thumb, m.url media FROM owners o JOIN collections c ON c.id=o.cid
+        LEFT JOIN media m ON m.cid=o.cid AND m.token=o.token WHERE o.account IN ${W} OR o.principal=?1 ORDER BY c.floor DESC NULLS LAST, o.cid, o.token LIMIT 5000`, id, acc),
+      all(`SELECT s.cid, c.name, c.interface, s.token, s.t, s.price, s.price_usd, s.buyer, s.seller, CASE WHEN s.buyer IN ${W} THEN 'Kauf' ELSE 'Verkauf' END kind
+        FROM sales s JOIN collections c ON c.id=s.cid WHERE s.buyer IN ${W} OR s.seller IN ${W} ORDER BY s.t DESC LIMIT 2000`, id, acc),
+      db.prepare(`SELECT count(*) n, sum(price) volume, sum(price_usd) volume_usd FROM sales WHERE buyer IN ${W}`).bind(id, acc).first(),
+      db.prepare(`SELECT count(*) n, sum(price) volume, sum(price_usd) volume_usd FROM sales WHERE seller IN ${W}`).bind(id, acc).first(),
+      all(`SELECT l.cid, c.name, c.interface, l.token, l.price, c.floor, m.thumb, m.url media FROM listings l JOIN collections c ON c.id=l.cid
+        LEFT JOIN media m ON m.cid=l.cid AND m.token=l.token WHERE l.seller IN ${W} ORDER BY l.price DESC LIMIT 2000`, id, acc),
+    ]);
+    return json({ query: id, principal, account: acc, tokens, activity, bought, sold, listed });
   }
   return json({ error: 'not found' }, 404);
 }

@@ -79,6 +79,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   for (const c of dirs) {
     for (const s of collectionSql(c, readCollection(join(archiv, c), metas.get(c)))) { buf.push(s); size += s.length; stmts++; if (size > 25_000_000) flush(); }
   }
+  const ledgers = read(join(archiv, 'tokens.json.gz'))?.tokens ?? [];
+  buf.push('DELETE FROM ledgers;', ...inserts('INSERT INTO ledgers (id,symbol,name,decimals)', ledgers.map((t: any) => [t.canisterId, t.tokenSymbol, t.name, t.decimals])));
   flush();
   console.log(`${dirs.length} Sammlungen, ${stmts} Anweisungen, ${file} Dateien in ${out}`);
   execFileSync('npx', ['wrangler', 'd1', 'execute', 'scout', '--local', '--file', join(here, 'schema.sql')], { cwd: here, stdio: 'inherit' });
