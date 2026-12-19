@@ -136,3 +136,9 @@ export function inserts(head: string, rows: unknown[][]): string[] {
   if (cur.length) out.push(`${head} VALUES ${cur.join(',')};`);
   return out;
 }
+
+// Schlüssel eines Vorschaubilds je Quelladresse: die ersten 32 Hex-Zeichen von SHA-256 (gleich in thumbs.ts).
+export async function srcKey(src: string) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(src)));
+  return Array.from(h.subarray(0, 16), b => b.toString(16).padStart(2, '0')).join('');
+}

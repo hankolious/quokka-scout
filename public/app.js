@@ -30,6 +30,11 @@ const video = (src, big) => `<video src="${esc(src)}${big ? '' : '#t=0.1'}" mute
 const SVG_DOC = new Set(['pk6rk-6aaaa-aaaae-qaazq-cai', 'dhiaa-ryaaa-aaaae-qabva-cai', '4ggk4-mqaaa-aaaae-qad6q-cai', 'u2kyg-aaaaa-aaaag-qc5ja-cai']);
 // Bild oder Video eines Tokens. row trägt thumb/media aus der Archiv-Zuordnung, sonst fragen wir den EXT-Canister.
 function pic(c, token, row = {}, alt = '', big = false) {
+  // Klein: zuerst das vorberechnete WebP (thumbs.ts), bei 404 das bisherige Bild aus data-fb.
+  const orig = quelle(c, token, row, alt, big);
+  return big || token == null ? orig : `<img loading="lazy" alt="${esc(alt)}" src="${API}/thumb/${c.id}/${token}" data-fb="${esc(orig)}">`;
+}
+function quelle(c, token, row, alt, big) {
   const ext = c.interface === 'EXT' && token != null ? `https://${c.id}.raw.icp0.io/?tokenid=${tid(c.id, token)}` : null;
   const m = row.media && !/\.glb(\?|$)/i.test(row.media) ? row.media : null;
   const src = big ? (m ?? row.thumb ?? ext) : (row.thumb ?? (ext && ext + '&type=thumbnail') ?? m);
@@ -43,6 +48,7 @@ document.addEventListener('error', e => {
   const el = e.target;
   if (el.tagName === 'VIDEO') { el.outerHTML = leer; return; }
   if (el.tagName !== 'IMG' || el.classList.contains('leer')) return;
+  if (el.dataset.fb) { el.outerHTML = el.dataset.fb; return; }
   const proxy = el.dataset.cid && `${API}/img/${el.dataset.cid}/${el.dataset.token}`;
   if (el.src.includes('&type=thumbnail')) el.src = el.src.replace('&type=thumbnail', '');
   else if (proxy && !el.src.includes('/img/')) el.src = proxy;

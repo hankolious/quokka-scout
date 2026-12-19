@@ -1,10 +1,10 @@
 // Quokka Scout: API und Indexer in einem Worker. Lesen per GET /api/..., Indexer per Cron oder POST /api/admin/...
 import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
-import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, ownerChanges, q, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
+import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
 // TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
-type Env = { DB: D1Database; IC_HOST: string; BATCH: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string };
+type Env = { DB: D1Database; IC_HOST: string; BATCH: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
 
 const ext = ({ IDL }: any) => {
   const Listing = IDL.Record({ locked: IDL.Opt(IDL.Int), seller: IDL.Principal, price: IDL.Nat64 });
@@ -370,6 +370,15 @@ async function api(req: Request, env: Env): Promise<Response> {
     if (!env.ADMIN_TOKEN || req.headers.get('authorization') !== `Bearer ${env.ADMIN_TOKEN}`) return json({ error: 'forbidden' }, 403);
     if (id === 'cron') return json(await cron(env));
     if (id === 'ledgers') return json(await probeLedgers(env));
+    if (id === 'thumb') {
+      // Vorschaubild ablegen: POST /api/admin/thumb?cid=..&token=.. mit WebP im Body.
+      // Entweder je Token (cid, token) oder je Quelladresse (u = srcKey), wenn mehrere NFTs dasselbe Bild teilen.
+      const c = url.searchParams.get('cid') ?? '', tk = url.searchParams.get('token') ?? '', u = url.searchParams.get('u') ?? '';
+      const key = /^[0-9a-f]{32}$/.test(u) ? `u/${u}.webp` : isPrincipal(c) && /^\d+$/.test(tk) ? `${c}/${tk}.webp` : null;
+      if (!env.THUMBS || !key) return json({ error: 'thumb' }, 400);
+      await env.THUMBS.put(key, req.body, { httpMetadata: { contentType: 'image/webp' } });
+      return json({ ok: true });
+    }
     if (id === 'ledger') { const l = url.searchParams.get('id') ?? ''; return isPrincipal(l) ? json(await indexLedger(env, l, Number(url.searchParams.get('max') ?? 20000))) : json({ error: 'id' }, 400); }
     const cid = url.searchParams.get('cid') ?? '';
     if (!isPrincipal(cid)) return json({ error: 'cid' }, 400);
@@ -382,8 +391,25 @@ async function api(req: Request, env: Env): Promise<Response> {
     if (!c) return json({ error: 'unknown collection' }, 404);
     return json(await indexCollection(env, cid, c.interface));
   }
-  if (req.method !== 'GET') return json({ error: 'method' }, 405);
+  if (req.method !== 'GET' && req.method !== 'HEAD') return json({ error: 'method' }, 405);
 
+  if (what === 'thumb' && id === 'u' && /^[0-9a-f]{32}$/.test(sub ?? '')) {
+    const o = await env.THUMBS?.get(`u/${sub}.webp`);
+    if (!o) return new Response(null, { status: 404 });
+    return new Response(o.body, { headers: { 'content-type': 'image/webp', 'cache-control': 'public, max-age=604800, immutable', etag: o.httpEtag } });
+  }
+  if (what === 'thumb' && id && isPrincipal(id) && /^\d+$/.test(sub ?? '')) {
+    // Hat das NFT eine Bildadresse aus dem Abzug, liegt das Vorschaubild unter dieser Adresse (geteilt), sonst je Token.
+    const m: any = await db.prepare('SELECT coalesce(thumb, url) src FROM media WHERE cid=? AND token=?').bind(id, Number(sub)).first();
+    if (m?.src) {
+      const u = await srcKey(m.src);
+      if (await env.THUMBS?.head(`u/${u}.webp`)) return new Response(null, { status: 302, headers: { location: `/api/thumb/u/${u}`, 'cache-control': 'public, max-age=86400' } });
+    }
+    const o = await env.THUMBS?.get(`${id}/${sub}.webp`);
+    // Kein Vorschaubild: 404, das Frontend nimmt dann die Originalquelle.
+    if (!o) return new Response(null, { status: 404, headers: { 'cache-control': 'public, max-age=600' } });
+    return new Response(o.body, { headers: { 'content-type': 'image/webp', 'cache-control': 'public, max-age=604800', etag: o.httpEtag } });
+  }
   if (what === 'img' && id && isPrincipal(id) && /^\d+$/.test(sub ?? '')) {
     // Nur als Rückfall, wenn das Gateway scheitert. Ergebnis im Cloudflare-Cache, damit jeder Canister einmal gefragt wird.
     const cache = (caches as any).default as Cache, key = new Request(url.toString());

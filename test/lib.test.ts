@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Principal } from '@icp-sdk/core/principal';
-import { accountId, accountText, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, ownerChanges, tokenIdentifier, tokenIndex } from '../src/lib.ts';
+import { createHash } from 'node:crypto';
+import { accountId, accountText, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, ownerChanges, srcKey, tokenIdentifier, tokenIndex } from '../src/lib.ts';
 
 const POKED = 'bzsui-sqaaa-aaaah-qce2a-cai';
 
@@ -69,4 +70,9 @@ test('ICRC-Index: Mint und Transfer, Subaccount als principal.hex, große Beträ
     ['transfer', 3, P.toText() + '.' + '00'.repeat(31) + '01', P.toText(), '5'],
   ]);
   assert.equal(accountText(null), null);
+});
+
+test('Vorschaubild-Schlüssel: Worker (WebCrypto) und thumbs.ts (node:crypto) rechnen gleich', async () => {
+  const u = 'https://enmg6-iqaaa-aaaak-qbpka-cai.raw.ic0.app/file/4pa74-jyaaa-aaaah-abqfq-cai_oat.gif';
+  assert.equal(await srcKey(u), createHash('sha256').update(u).digest('hex').slice(0, 32));
 });

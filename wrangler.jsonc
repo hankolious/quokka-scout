@@ -8,5 +8,7 @@
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": { "IC_HOST": "https://icp-api.io", "BATCH": "10" },
   // database_id ist ein Platzhalter für lokal. Vor einem Deploy (nur mit Hanks Freigabe) mit `wrangler d1 create` ersetzen.
+  // Vorschaubilder (WebP, 256 px), von thumbs.ts erzeugt. Lokal ohne Konto; in der Cloud braucht es einen R2-Bucket.
+  "r2_buckets": [{ "binding": "THUMBS", "bucket_name": "scout-thumbs" }],
   "d1_databases": [{ "binding": "DB", "database_name": "scout", "database_id": "00000000-0000-0000-0000-000000000000" }]
 }
