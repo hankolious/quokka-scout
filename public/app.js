@@ -345,7 +345,7 @@ async function startseite() {
     <h2>${t('Teuerste Verkäufe')} · ${B[bereich]}</h2>
     <div class="raster">${m.top.map(karte).join('') || `<p class="dim">${t('Keine Verkäufe in diesem Zeitraum.')}</p>`}</div>
     <div class="zwei">
-      <section><h2>${t('Sammlungen')} · ${B[bereich]}</h2><div id="trend"></div></section>
+      <section><h2 class="mit-leiste">${t('Sammlungen')} · ${B[bereich]}</h2><div id="trend"></div></section>
       <section><h2>${t('Letzte Verkäufe')} <a class="klein-link" href="#/feed">${t('alle')}</a></h2><ul class="liste">${feed.map(zeile).join('')}</ul></section>
     </div>
     <div class="zwei">
@@ -365,6 +365,8 @@ async function startseite() {
     { label: 'Verkäufe', key: 'sales', num: 1 },
     { label: 'Floor', key: 'floor', num: 1, html: r => icp(r.floor), csv: r => r.floor == null ? '' : r.floor / 1e8 },
   ] });
+  // CSV-Leiste in die Überschrift, damit beide Spalten oben gleich hoch anfangen.
+  app.querySelector('h2.mit-leiste').append(app.querySelector('#trend .leiste'));
   balken(app.querySelector('#b1'), daily, 2, 'Volumen je Tag in ICP', v => icp(v));
   balken(app.querySelector('#b2'), daily, 1, 'Verkäufe je Tag', num);
 }
