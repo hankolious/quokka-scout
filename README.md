@@ -44,7 +44,19 @@ Ohne `ADMIN_TOKEN` sind die Admin-Routen gesperrt.
 `/api/market?range=24h|7d|30d|all`, `/api/feed`, `/api/daily`, `/api/collections`, `/api/collection/<id>`,
 `/api/collection/<id>/holders|sales|listings|snapshot|floor` (`?limit=` bis 50.000, `?offset=`),
 `/api/token/<canister>/<index>`, `/api/wallet/<principal oder account-id>`, `/api/wallet/<id>/tokens`,
+`/api/wallet/<id>/tokentx`, `/api/tokens`, `/api/ledger/<ledger>`, `/api/snapshot?ids=a,b`, `/api/collection/<id>/stats|nfts|primary`,
 `/api/img/<canister>/<index>` (Bild-Rückfall, siehe unten).
+
+## Was nach dem Ende von nftGeek weiter protokolliert wird
+
+Der Cron (`*/5`, lokal per `POST /api/admin/cron`) schreibt:
+- NFTs: neue Verkäufe (`sales`), Besitzerwechsel (`transfers`), Listings, Floor, Tageswerte (`stats_history`).
+- Tokens: Ledger ohne Index-Canister komplett in `token_tx` (36 Ledger, rund 10,3 Mio. Blöcke), alle anderen als
+  Tageszahlen in `token_daily`. Wallet-Token-Transaktionen der 55 Ledger mit Index kommen live aus deren Index.
+- QUOKKA, FUNNAI und BOB haben Archiv-Canister ohne Programm bzw. eingefroren: deren alte Blöcke gibt es nur noch bei
+  nftGeek. `python3 archiv-nftgeek.py tokentx <ledger> ...` sichert sie, `npm run import` übernimmt sie.
+- Lokal begrenzt `--var TOKEN_FULL_MAX:100000` den Komplett-Nachlauf wegen Plattenplatz. In der Cloud weglassen.
+- Läuft nur, solange der Worker läuft. Auf dem Mac heißt das: nur wenn der Mac an ist.
 
 ## Bilder
 
@@ -64,5 +76,5 @@ Preise in e8s, USD in 1/10.000 $ wie im nftGeek-Abzug, Zeiten in ms.
 - ICPSWAP- und GIGA-Sammlungen (33) zeigen nur den Archivstand.
 - Halter-Snapshot ist der aktuelle Stand, keine Zeitreise.
 - Token-Salden ohne Preis (keine Kursquelle). Abfrage über 117 Ledger dauert lokal rund 12 s.
-- SVG-Hüllen, die auf externe Bilder zeigen (BTC/ETH/ICP Flower), bleiben leer, weil Browser in <img> keine externen
-  Inhalte aus SVG laden.
+- SVG-Hüllen mit externen Ebenen (BTC/ETH/ICP Flower) laufen als `<object>`, in kleinen Vorschauen mit Rand.
+- `/cycles` von nftGeek fehlt bewusst: das ist eine Cycles-Überwachung für Canistergeek-Kunden, kein Marktplatz-Teil.
