@@ -393,7 +393,10 @@ async function api(req: Request, env: Env): Promise<Response> {
     // Bot einrichten: Webhook auf SCOUT_URL/api/telegram mit Geheimnis, Befehlsliste.
     if (id === 'telegram') return json({
       webhook: await tg(env, 'setWebhook', { url: `${env.SCOUT_URL}/api/telegram`, secret_token: env.TG_SECRET, allowed_updates: ['message'] }),
-      commands: await tg(env, 'setMyCommands', { commands: ['floor', 'listing', 'wallet', 'list', 'del', 'stop', 'help'].map(c => ({ command: c, description: c })) }),
+      commands: await tg(env, 'setMyCommands', { commands: Object.entries({ floor: 'Alert when a collection floor drops', listing: 'Alert on new listings up to a price', wallet: 'Alert on wallet buys, sales, transfers',
+        list: 'Show your alerts', del: 'Delete one alert', stop: 'Delete all alerts', help: 'How it works' }).map(([command, description]) => ({ command, description })) }),
+      befehleDe: await tg(env, 'setMyCommands', { language_code: 'de', commands: Object.entries({ floor: 'Alarm, wenn der Floor fällt', listing: 'Alarm bei neuen Listings bis Preis', wallet: 'Alarm bei Käufen, Verkäufen, Transfers einer Wallet',
+        list: 'Deine Alarme', del: 'Einen Alarm löschen', stop: 'Alle Alarme löschen', help: 'So funktioniert es' }).map(([command, description]) => ({ command, description })) }),
     });
     if (id === 'alarme') return json(await alarme(env));
     if (id === 'thumb') {
@@ -651,7 +654,8 @@ async function tg(env: Env, method: string, body: unknown) {
   const r = await fetch(`${env.TG_API ?? 'https://api.telegram.org'}/bot${env.TG_TOKEN}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return r.json<any>().catch(() => ({ ok: false, status: r.status }));
 }
-const senden = (env: Env, chat: number, text: string) => tg(env, 'sendMessage', { chat_id: chat, text, disable_web_page_preview: true });
+// thread: Thema in einer Gruppe mit Themen (Forum), sonst landet die Nachricht im allgemeinen Chat.
+const senden = (env: Env, chat: number, text: string, thread?: number | null) => tg(env, 'sendMessage', { chat_id: chat, text, disable_web_page_preview: true, ...(thread ? { message_thread_id: thread } : {}) });
 
 // Sammlung aus Canister-ID, Kurzname oder Name; bei mehreren Treffern die mit dem meisten Volumen.
 const sammlungFinden = (env: Env, x: string) => env.DB.prepare(`SELECT id, name FROM collections WHERE id=?1 OR lower(alias)=lower(?1) OR lower(name)=lower(?1)
@@ -660,9 +664,9 @@ const sammlungFinden = (env: Env, x: string) => env.DB.prepare(`SELECT id, name 
 async function tgUpdate(env: Env, u: any) {
   const m = u.message;
   if (!m?.text || !m.chat?.id) return;
-  const chat = m.chat.id as number, lang = sprache(m.from?.language_code);
+  const chat = m.chat.id as number, lang = sprache(m.from?.language_code), thread = m.is_topic_message ? m.message_thread_id as number : null;
   const { cmd, name, preis, arg } = befehl(m.text);
-  const antwort = (k: Parameters<typeof tgText>[0], ...a: (string | number)[]) => senden(env, chat, tgText(k, lang, ...a));
+  const antwort = (k: Parameters<typeof tgText>[0], ...a: (string | number)[]) => senden(env, chat, tgText(k, lang, ...a), thread);
   const db = env.DB;
   if (cmd === '/floor' || cmd === '/listing' || cmd === '/wallet') {
     if (((await db.prepare('SELECT count(*) n FROM tg_alerts WHERE chat=?').bind(chat).first<any>())?.n ?? 0) >= 20) return antwort('zuViele');
@@ -679,13 +683,13 @@ async function tgUpdate(env: Env, u: any) {
       if (!c) return antwort('nichtGefunden', name || '–');
       a.cid = c.id; label = c.name;
     }
-    const r = await db.prepare('INSERT INTO tg_alerts (chat,kind,cid,account,principal,max,lang,created) VALUES (?,?,?,?,?,?,?,?)')
-      .bind(chat, a.kind, a.cid, a.account, a.principal, a.max, lang, Date.now()).run();
+    const r = await db.prepare('INSERT INTO tg_alerts (chat,kind,cid,account,principal,max,lang,created,thread) VALUES (?,?,?,?,?,?,?,?,?)')
+      .bind(chat, a.kind, a.cid, a.account, a.principal, a.max, lang, Date.now(), thread).run();
     return antwort('angelegt', Number(r.meta.last_row_id), beschreibung(a, label));
   }
   if (cmd === '/list' || cmd === '/liste' || cmd === '/lista') {
     const rows = (await db.prepare('SELECT a.*, c.name FROM tg_alerts a LEFT JOIN collections c ON c.id=a.cid WHERE chat=? ORDER BY a.id').bind(chat).all<any>()).results;
-    return senden(env, chat, rows.length ? rows.map(r => `${r.id}: ${beschreibung({ ...r, lang }, r.name ?? '')}`).join('\n') : tgText('keine', lang));
+    return senden(env, chat, rows.length ? rows.map(r => `${r.id}: ${beschreibung({ ...r, lang }, r.name ?? '')}`).join('\n') : tgText('keine', lang), thread);
   }
   if (cmd === '/del' || cmd === '/stop') {
     const r = cmd === '/stop' ? await db.prepare('DELETE FROM tg_alerts WHERE chat=?').bind(chat).run()
@@ -716,7 +720,7 @@ async function alarme(env: Env) {
   const alerts = (await db.prepare('SELECT * FROM tg_alerts').all<Alert>()).results;
   const hits = treffer(alerts, items);
   const scout = env.SCOUT_URL ?? '';
-  for (const h of hits.slice(0, 200)) await senden(env, h.alert.chat, nachricht(h.alert, h.item, scout));
+  for (const h of hits.slice(0, 200)) await senden(env, h.alert.chat, nachricht(h.alert, h.item, scout), h.alert.thread);
   return { neu: items.length, gesendet: Math.min(hits.length, 200) };
 }
 

@@ -4,7 +4,7 @@
 import { dgdgLink } from '../public/dgdg.js';
 import { nr } from '../public/nummer.js';
 
-export type Alert = { id: number; chat: number; kind: 'floor' | 'listing' | 'wallet'; cid: string | null; account: string | null; principal: string | null; max: number | null; lang: string };
+export type Alert = { id: number; chat: number; kind: 'floor' | 'listing' | 'wallet'; cid: string | null; account: string | null; principal: string | null; max: number | null; lang: string; thread?: number | null };
 export type Item = {
   src: 'event' | 'sale' | 'transfer'; cid: string; name: string; token: number | null; t: number;
   kind?: string; price?: number | null; old?: number | null; buyer?: string | null; seller?: string | null; from_acc?: string | null; to_acc?: string | null;

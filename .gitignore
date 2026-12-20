@@ -2,3 +2,5 @@
 .import/
 .test-out/
 _*.ts
+.dev.vars
+.env*
