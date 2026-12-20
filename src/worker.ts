@@ -393,9 +393,9 @@ async function api(req: Request, env: Env): Promise<Response> {
     // Bot einrichten: Webhook auf SCOUT_URL/api/telegram mit Geheimnis, Befehlsliste.
     if (id === 'telegram') return json({
       webhook: await tg(env, 'setWebhook', { url: `${env.SCOUT_URL}/api/telegram`, secret_token: env.TG_SECRET, allowed_updates: ['message'] }),
-      commands: await tg(env, 'setMyCommands', { commands: Object.entries({ floor: 'Notify when a collection floor drops', listing: 'Notify on new listings up to a price', wallet: 'Notify on wallet buys, sales, transfers',
+      commands: await tg(env, 'setMyCommands', { commands: Object.entries({ floor: 'Notify when a collection floor drops', listing: 'Notify on new listings up to a price', wallet: 'Notify on wallet buys, sales, transfers', feed: 'Every sale and listing of a collection (or all)', test: 'Send the latest sale, listing, removal',
         list: 'Show your notifications', del: 'Delete one notification', stop: 'Delete all notifications', help: 'How it works' }).map(([command, description]) => ({ command, description })) }),
-      befehleDe: await tg(env, 'setMyCommands', { language_code: 'de', commands: Object.entries({ floor: 'Notification, wenn der Floor fällt', listing: 'Notification bei neuen Listings bis Preis', wallet: 'Notification bei Käufen, Verkäufen, Transfers einer Wallet',
+      befehleDe: await tg(env, 'setMyCommands', { language_code: 'de', commands: Object.entries({ floor: 'Notification, wenn der Floor fällt', listing: 'Notification bei neuen Listings bis Preis', wallet: 'Notification bei Käufen, Verkäufen, Transfers einer Wallet', feed: 'Jeder Verkauf und jedes Listing einer Sammlung (oder all)', test: 'Letzten Verkauf, Listing, Rückzug schicken',
         list: 'Deine Notifications', del: 'Eine Notification löschen', stop: 'Alle Notifications löschen', help: 'So funktioniert es' }).map(([command, description]) => ({ command, description })) }),
     });
     if (id === 'telegram-info') return json({ webhook: await tg(env, 'getWebhookInfo', {}), bot: (await tg(env, 'getMe', {})).result?.username });
@@ -669,7 +669,18 @@ async function tgUpdate(env: Env, u: any) {
   const { cmd, name, preis, arg } = befehl(m.text);
   const antwort = (k: Parameters<typeof tgText>[0], ...a: (string | number)[]) => senden(env, chat, tgText(k, lang, ...a), thread);
   const db = env.DB;
-  if (cmd === '/floor' || cmd === '/listing' || cmd === '/wallet') {
+  if (cmd === '/test') {
+    // Letzter Verkauf, letztes Listing, letzter Rückzug aus dem Feed, wie eine Feed-Notification. Speichert nichts.
+    const q1 = (s: string) => db.prepare(s).first<any>();
+    const rows = [await q1(`SELECT 'sale' src, s.*, c.name FROM sales s JOIN collections c ON c.id=s.cid ORDER BY s.t DESC LIMIT 1`),
+      await q1(`SELECT 'event' src, e.*, c.name FROM events e JOIN collections c ON c.id=e.cid WHERE e.kind='listed' ORDER BY e.t DESC LIMIT 1`),
+      await q1(`SELECT 'event' src, e.*, c.name FROM events e JOIN collections c ON c.id=e.cid WHERE e.kind='removed' ORDER BY e.t DESC LIMIT 1`)].filter(Boolean);
+    const a: Alert = { id: 0, chat, kind: 'feed', cid: null, account: null, principal: null, max: null, lang, thread };
+    await antwort('testKopf');
+    for (const r of rows) await senden(env, chat, nachricht(a, r as Item, env.SCOUT_URL ?? ''), thread);
+    return;
+  }
+  if (cmd === '/floor' || cmd === '/listing' || cmd === '/wallet' || cmd === '/feed') {
     if (((await db.prepare('SELECT count(*) n FROM tg_alerts WHERE chat=?').bind(chat).first<any>())?.n ?? 0) >= 20) return antwort('zuViele');
     const a: Alert = { id: 0, chat, kind: cmd.slice(1) as Alert['kind'], cid: null, account: null, principal: null, max: preis, lang };
     let label = '';
@@ -678,6 +689,8 @@ async function tgUpdate(env: Env, u: any) {
       if (/^[0-9a-f]{64}$/i.test(w)) a.account = w.toLowerCase();
       else if (isPrincipal(w)) { a.principal = w; a.account = accountId(w); }
       else return antwort('walletFalsch');
+    } else if (a.kind === 'feed' && /^(all|alle|todas?)$/i.test(name)) {
+      label = '';
     } else {
       if (a.kind === 'listing' && preis === null) return antwort('preisFehlt');
       const c = name && await sammlungFinden(env, name);

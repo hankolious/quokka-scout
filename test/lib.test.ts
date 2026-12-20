@@ -131,3 +131,18 @@ test('kursAus und usdE4', async () => {
   assert.equal(kursAus({ errors: [{ id: 'not_found' }] }), null);
   assert.equal(usdE4(15000000, 1.56), 2340); // 0,15 ICP = 0,234 $
 });
+
+test('Telegram: Feed-Notification für Verkauf, Listing, Rückzug', async () => {
+  const { treffer, nachricht } = await import('../src/telegram.ts');
+  const r = 'oeee4-qaaaa-aaaak-qaaeq-cai', a = { id: 9, chat: -1, kind: 'feed', cid: null, account: null, principal: null, max: null, lang: 'en' } as any;
+  const I = [
+    { src: 'sale', cid: r, name: 'Motoko Ghosts', token: 1, t: 1, price: 15000000 },
+    { src: 'event', cid: r, name: 'Motoko Ghosts', token: 2, t: 1, kind: 'listed', price: 500000000, old: null },
+    { src: 'event', cid: r, name: 'Motoko Ghosts', token: 3, t: 1, kind: 'removed', price: null, old: 15000000 },
+    { src: 'event', cid: r, name: 'Motoko Ghosts', token: 4, t: 1, kind: 'floor', price: 1, old: 2 },
+  ] as any[];
+  const h = treffer([a], I);
+  assert.equal(h.length, 3);
+  assert.deepEqual(h.map(x => nachricht(x.alert, x.item, 'S').split('\n')[0]),
+    ['💰 Motoko Ghosts #2 sold for 0.15 ICP', '🔔 Motoko Ghosts #3 listed for 5 ICP', '❌ Motoko Ghosts #4 listing removed (was 0.15 ICP)']);
+});
