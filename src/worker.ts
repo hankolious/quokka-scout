@@ -393,11 +393,12 @@ async function api(req: Request, env: Env): Promise<Response> {
     // Bot einrichten: Webhook auf SCOUT_URL/api/telegram mit Geheimnis, Befehlsliste.
     if (id === 'telegram') return json({
       webhook: await tg(env, 'setWebhook', { url: `${env.SCOUT_URL}/api/telegram`, secret_token: env.TG_SECRET, allowed_updates: ['message'] }),
-      commands: await tg(env, 'setMyCommands', { commands: Object.entries({ floor: 'Alert when a collection floor drops', listing: 'Alert on new listings up to a price', wallet: 'Alert on wallet buys, sales, transfers',
-        list: 'Show your alerts', del: 'Delete one alert', stop: 'Delete all alerts', help: 'How it works' }).map(([command, description]) => ({ command, description })) }),
-      befehleDe: await tg(env, 'setMyCommands', { language_code: 'de', commands: Object.entries({ floor: 'Alarm, wenn der Floor fällt', listing: 'Alarm bei neuen Listings bis Preis', wallet: 'Alarm bei Käufen, Verkäufen, Transfers einer Wallet',
-        list: 'Deine Alarme', del: 'Einen Alarm löschen', stop: 'Alle Alarme löschen', help: 'So funktioniert es' }).map(([command, description]) => ({ command, description })) }),
+      commands: await tg(env, 'setMyCommands', { commands: Object.entries({ floor: 'Notify when a collection floor drops', listing: 'Notify on new listings up to a price', wallet: 'Notify on wallet buys, sales, transfers',
+        list: 'Show your notifications', del: 'Delete one notification', stop: 'Delete all notifications', help: 'How it works' }).map(([command, description]) => ({ command, description })) }),
+      befehleDe: await tg(env, 'setMyCommands', { language_code: 'de', commands: Object.entries({ floor: 'Notification, wenn der Floor fällt', listing: 'Notification bei neuen Listings bis Preis', wallet: 'Notification bei Käufen, Verkäufen, Transfers einer Wallet',
+        list: 'Deine Notifications', del: 'Eine Notification löschen', stop: 'Alle Notifications löschen', help: 'So funktioniert es' }).map(([command, description]) => ({ command, description })) }),
     });
+    if (id === 'telegram-info') return json({ webhook: await tg(env, 'getWebhookInfo', {}), bot: (await tg(env, 'getMe', {})).result?.username });
     if (id === 'alarme') return json(await alarme(env));
     if (id === 'thumb') {
       // Vorschaubild ablegen: POST /api/admin/thumb?cid=..&token=.. mit WebP im Body.
