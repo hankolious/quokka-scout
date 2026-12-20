@@ -4,3 +4,4 @@
 _*.ts
 .dev.vars
 .env*
+.admin-token-cloud

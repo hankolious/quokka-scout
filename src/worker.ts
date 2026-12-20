@@ -1,26 +1,14 @@
 // Quokka Scout: API und Indexer in einem Worker. Lesen per GET /api/..., Indexer per Cron oder POST /api/admin/...
 import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
+import { decode } from './candid.ts';
 import { befehl, beschreibung, nachricht, sprache, tgText, treffer, type Alert, type Item, type Lang } from './telegram.ts';
 import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
 // TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
 type Env = { DB: D1Database; IC_HOST: string; BATCH: string; MARKT?: string; TG_TOKEN?: string; TG_SECRET?: string; TG_API?: string; SCOUT_URL?: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
+const agentFuer = (env: Env) => HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
 
-const ext = ({ IDL }: any) => {
-  const Listing = IDL.Record({ locked: IDL.Opt(IDL.Int), seller: IDL.Principal, price: IDL.Nat64 });
-  const Tx = IDL.Record({ token: IDL.Text, seller: IDL.Principal, price: IDL.Nat64, buyer: IDL.Text, time: IDL.Int });
-  return IDL.Service({
-    getRegistry: IDL.Func([], [IDL.Vec(IDL.Tuple(IDL.Nat32, IDL.Text))], ['query']),
-    // Metadaten unterscheiden sich je Canister, reserved nimmt jede Form an.
-    listings: IDL.Func([], [IDL.Vec(IDL.Tuple(IDL.Nat32, Listing, IDL.Reserved))], ['query']),
-    transactions: IDL.Func([], [IDL.Vec(Tx)], ['query']),
-  });
-};
-// Neuere EXT-Canister (Toniq): Token als Index, Verkäufer als Account-ID.
-const ext2 = ({ IDL }: any) => IDL.Service({
-  transactions: IDL.Func([], [IDL.Vec(IDL.Record({ token: IDL.Nat32, seller: IDL.Text, price: IDL.Nat64, buyer: IDL.Text, time: IDL.Int }))], ['query']),
-});
 const icrc7 = ({ IDL }: any) => {
   const Account = IDL.Record({ owner: IDL.Principal, subaccount: IDL.Opt(IDL.Vec(IDL.Nat8)) });
   return IDL.Service({
@@ -47,7 +35,7 @@ const httpIdl = ({ IDL }: any) => {
 const MAX_BYTES = 20_000_000;
 
 async function image(env: Env, cid: string, token: number): Promise<Response> {
-  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const agent = await agentFuer(env);
   const a: any = Actor.createActor(httpIdl, { agent, canisterId: cid });
   const r = await a.http_request({ url: `/?tokenid=${tokenIdentifier(cid, token)}&type=thumbnail`, method: 'GET', body: [], headers: [] });
   if (r.status_code !== 200) return new Response('not found', { status: 404 });
@@ -74,7 +62,7 @@ async function image(env: Env, cid: string, token: number): Promise<Response> {
 // Salden über alle bekannten ICRC-1-Ledger. Mit Account-ID statt Principal geht nur der ICP-Ledger (account_balance).
 const ICP_LEDGER = 'ryjl3-tyaaa-aaaaa-aaaba-cai';
 async function balances(env: Env, principal: string | null, acc: string) {
-  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const agent = await agentFuer(env);
   const { results } = await env.DB.prepare('SELECT id, symbol, name, decimals FROM ledgers').all<any>();
   const out = await Promise.all(results.filter(l => principal || l.id === ICP_LEDGER).map(async l => {
     try {
@@ -123,7 +111,7 @@ const icrcIndexIdl = ({ IDL }: any) => IDL.Service({ get_account_transactions: I
 
 // Letzte Transaktionen eines Kontos über alle Ledger mit Index. Mit Account-ID nur ICP (die anderen kennen nur Principals).
 async function tokenTxs(env: Env, principal: string | null, acc: string, per = 100) {
-  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const agent = await agentFuer(env);
   const { results } = await env.DB.prepare('SELECT l.id, l.symbol, l.decimals, m.index_id FROM ledgers l LEFT JOIN ledger_meta m ON m.id=l.id').all<any>();
   const out = await Promise.all(results.map(async (l): Promise<(TokenTx & { ledger: string; symbol: string; decimals: number })[]> => {
     try {
@@ -165,7 +153,7 @@ const icpLedgerIdl = ({ IDL }: any) => {
   });
 };
 async function ledgerLive(env: Env, id: string, n = 100) {
-  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const agent = await agentFuer(env);
   const hex = (b: any) => Array.from(b as Iterable<number>, x => x.toString(16).padStart(2, '0')).join('');
   if (id === ICP_LEDGER) {
     const a: any = Actor.createActor(icpLedgerIdl, { agent, canisterId: id });
@@ -225,7 +213,7 @@ async function readBlocks(agent: HttpAgent, id: string, next: bigint, n: bigint)
 
 // Ein Ledger ein Stück weiter lesen. full: Zeilen speichern (Ledger ohne Index), sonst nur Tageszahlen.
 export async function indexLedger(env: Env, id: string, maxBlocks = 20_000) {
-  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const agent = await agentFuer(env);
   const l: any = await env.DB.prepare(`SELECT l.decimals, m.index_id, m.api, m.log_length, s.next, s.full FROM ledgers l LEFT JOIN ledger_meta m ON m.id=l.id
     LEFT JOIN ledger_scan s ON s.id=l.id WHERE l.id=?`).bind(id).first();
   if (!l || !['get_transactions', 'query_blocks'].includes(l.api)) return { skipped: l?.api ?? 'unbekannt' };
@@ -258,7 +246,7 @@ const icNamingIdl = ({ IDL }: any) => IDL.Service({ reverse_resolve_principal: I
   [IDL.Variant({ Ok: IDL.Opt(IDL.Text), Err: IDL.Record({ code: IDL.Nat32, message: IDL.Text }) })], ['query']) });
 async function icNaming(env: Env, p: string): Promise<string | null> {
   try {
-    const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+    const agent = await agentFuer(env);
     const r: any = await (Actor.createActor(icNamingIdl, { agent, canisterId: 'fi3lu-jyaaa-aaaam-aafoa-cai' }) as any).reverse_resolve_principal(Principal.fromText(p));
     return r.Ok?.[0]?.trim() || null;
   } catch { return null; }
@@ -266,7 +254,7 @@ async function icNaming(env: Env, p: string): Promise<string | null> {
 
 // Ledger einmal abtasten: Index-Canister (ICRC-106) und welche Abfrage die Blöcke liefert. Für /api/admin/ledgers.
 async function probeLedgers(env: Env) {
-  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const agent = await agentFuer(env);
   const { results } = await env.DB.prepare('SELECT id FROM ledgers').all<any>();
   const i106 = ({ IDL }: any) => IDL.Service({ icrc106_get_index_principal: IDL.Func([], [IDL.Variant({ Ok: IDL.Principal, Err: IDL.Reserved })], ['query']) });
   const gt = ({ IDL }: any) => IDL.Service({ get_transactions: IDL.Func([IDL.Record({ start: IDL.Nat, length: IDL.Nat })], [IDL.Record({ log_length: IDL.Nat })], ['query']) });
@@ -284,12 +272,18 @@ async function probeLedgers(env: Env) {
   return { ledgers: rows.length, index: rows.filter(r => r[1]).length, get_transactions: rows.filter(r => r[2] === 'get_transactions').length, icrc3: rows.filter(r => r[2] === 'icrc3').length };
 }
 
+// Query ohne Argumente, Antwort mit dem eigenen Decoder.
+const extQuery = async (agent: HttpAgent, cid: string, methodName: string) => {
+  const r: any = await agent.query(cid, { methodName, arg: new Uint8Array([68, 73, 68, 76, 0, 0]) });
+  if (r.status !== 'replied') throw new Error(`${methodName}: ${r.reject_message ?? r.status}`);
+  return decode(r.reply.arg)[0];
+};
 const tryCall = async <T>(p: Promise<T>): Promise<T | null> => { try { return await p; } catch (e) { console.error(String(e).slice(0, 300)); return null; } };
 
 // Eine Sammlung vom Mainnet holen (nur Query-Calls) und in D1 schreiben. Gibt gezählte Zeilen zurück.
 // nurMarkt: nur Listings und Verkäufe (zwei Query-Calls), für den Live-Feed. Besitzer bleiben beim vollen Lauf.
 export async function indexCollection(env: Env, cid: string, iface: string, nurMarkt = false) {
-  const agent = await HttpAgent.create({ host: env.IC_HOST, fetch: fetch.bind(globalThis) });
+  const agent = await agentFuer(env);
   const now = Date.now();
   const sql: string[] = [];
   let owners: { token: number; account: string; principal: string | null }[] | null = null;
@@ -297,12 +291,13 @@ export async function indexCollection(env: Env, cid: string, iface: string, nurM
   let sales: ReturnType<typeof extSales> = [];
 
   if (iface === 'EXT') {
-    const a: any = Actor.createActor(ext, { agent, canisterId: cid });
-    const [reg, lst, txs] = await Promise.all([nurMarkt ? null : tryCall(a.getRegistry()), tryCall(a.listings()), tryCall(a.transactions())]);
+    // Eigener Decoder statt Actor: @icp-sdk brauchte für große Antworten in der Cloud bis 28 s CPU (src/candid.ts).
+    // Er liest beide EXT-Formen (Token als Text oder Index, Verkäufer als Principal oder Account-ID).
+    const [reg, lst, txs] = await Promise.all([nurMarkt ? null : tryCall(extQuery(agent, cid, 'getRegistry')),
+      tryCall(extQuery(agent, cid, 'listings')), tryCall(extQuery(agent, cid, 'transactions'))]);
     if (reg) owners = (reg as any[]).map(([t, acc]) => ({ token: Number(t), account: acc, principal: null }));
     if (lst) listings = extListings(lst as any[]);
-    const txs2 = txs ?? await tryCall((Actor.createActor(ext2, { agent, canisterId: cid }) as any).transactions());
-    if (txs2) sales = extSales(cid, txs2 as any[]);
+    if (txs) sales = extSales(cid, txs as any[]);
   } else if (iface === 'ICRC7') {
     const a: any = Actor.createActor(icrc7, { agent, canisterId: cid });
     const tokens: bigint[] = [];
@@ -327,11 +322,13 @@ export async function indexCollection(env: Env, cid: string, iface: string, nurM
     const before = new Map(((await env.DB.prepare('SELECT token, account FROM owners WHERE cid=?').bind(cid).all<any>()).results).map(r => [r.token, r.account]));
     if (before.size) sql.push(...inserts('INSERT OR IGNORE INTO transfers (cid,token,t,from_acc,to_acc)',
       ownerChanges(before, owners).map(c => [cid, c.token, now, c.from, c.to])));
+    // Nur Geändertes schreiben: alles neu schreiben kostete bei 10.000 NFTs über 20 s CPU (Cloudflare-Limit 30 s).
     // Upsert statt Löschen: nftGeek kannte zu vielen Account-IDs den Principal, der bleibt, solange der Besitzer gleich ist.
-    sql.push(...inserts('INSERT INTO owners (cid,token,account,principal,seen)', owners.map(o => [cid, o.token, o.account, o.principal, now]))
+    const jetzt = new Set(owners.map(o => o.token)), neu = owners.filter(o => before.get(o.token) !== o.account);
+    sql.push(...inserts('INSERT INTO owners (cid,token,account,principal,seen)', neu.map(o => [cid, o.token, o.account, o.principal, now]))
       .map(s => s.replace(/;$/, ` ON CONFLICT (cid,token) DO UPDATE SET principal=CASE WHEN owners.account=excluded.account
         THEN coalesce(excluded.principal, owners.principal) ELSE excluded.principal END, account=excluded.account, seen=excluded.seen;`)),
-      `DELETE FROM owners WHERE cid='${cid}' AND seen IS NOT ${now};`);
+      ...[...before.keys()].filter(t => !jetzt.has(t)).map(t => `DELETE FROM owners WHERE cid='${cid}' AND token=${Number(t)};`));
   }
   const usd = (await env.DB.prepare('SELECT usd FROM rates WHERE t > ? ORDER BY t DESC LIMIT 1').bind(now - 36e5).first<any>())?.usd as number | undefined;
   let f: bigint | null = null;
@@ -350,6 +347,9 @@ export async function indexCollection(env: Env, cid: string, iface: string, nurM
       ...inserts('INSERT INTO listings (cid,token,price,price_usd,seller,t)', listings.map(l => [cid, l.token, Number(l.price), usd ? usdE4(Number(l.price), usd) : null, l.seller, now])));
     if (f !== null) sql.push(`INSERT OR REPLACE INTO floor_history (cid,t,o,h,l,c) VALUES ('${cid}',${now},${f},${f},${f},${f});`);
   }
+  // Nur Verkäufe ab dem letzten bekannten (gleiche Zeit zur Sicherheit mit, Doppelte fängt OR IGNORE).
+  const bis = (await env.DB.prepare('SELECT max(t) t FROM sales WHERE cid=?').bind(cid).first<any>())?.t ?? 0;
+  sales = sales.filter(s => s.t >= bis);
   // USD nur für Verkäufe der letzten 24 h, ältere kennt der aktuelle Kurs nicht.
   sql.push(...inserts('INSERT OR IGNORE INTO sales (cid,token,t,price,price_usd,buyer,seller,src)', sales.map(s => [cid, s.token, s.t, s.price,
     usd && s.t > now - 864e5 ? usdE4(s.price, usd) : null, s.buyer, s.seller, 'indexer'])));

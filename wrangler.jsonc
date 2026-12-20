@@ -4,9 +4,11 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "directory": "public", "run_worker_first": ["/api/*"] },
-  // Alle 10 Minuten die am längsten nicht indexierten Sammlungen abfragen.
+  // Jede Minute: Kurs, Ledger, Listings der aktiven Sammlungen, dann die am längsten nicht indexierten, dann Telegram.
   "triggers": { "crons": ["* * * * *"] },
   "vars": { "IC_HOST": "https://icp-api.io", "BATCH": "10" },
+  // Logs mit CPU-Zeit je Aufruf (Dashboard und wrangler tail).
+  "observability": { "enabled": true },
   // D1 „scout“ auf Hanks Konto, angelegt 20.12.2026.
   // Vorschaubilder (WebP, 256 px), von thumbs.ts erzeugt. Lokal ohne Konto; in der Cloud braucht es einen R2-Bucket.
   "r2_buckets": [{ "binding": "THUMBS", "bucket_name": "scout-thumbs" }],

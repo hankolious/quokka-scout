@@ -146,3 +146,29 @@ test('Telegram: Feed-Notification für Verkauf, Listing, Rückzug', async () => 
   assert.deepEqual(h.map(x => nachricht(x.alert, x.item, 'S').split('\n')[0]),
     ['💰 Motoko Ghosts #2 sold for 0.15 ICP', '🔔 Motoko Ghosts #3 listed for 5 ICP', '❌ Motoko Ghosts #4 listing removed (was 0.15 ICP)']);
 });
+
+test('Candid: eigener Decoder liefert dasselbe wie @icp-sdk (EXT alt und neu, Listings, Registry)', async () => {
+  const { IDL } = await import('@icp-sdk/core/candid');
+  const { Principal } = await import('@icp-sdk/core/principal');
+  const { decode } = await import('../src/candid.ts');
+  const p = Principal.fromText('oeee4-qaaaa-aaaak-qaaeq-cai'), acc = 'a'.repeat(64);
+  const Tx = IDL.Record({ token: IDL.Text, seller: IDL.Principal, price: IDL.Nat64, buyer: IDL.Text, time: IDL.Int });
+  const Tx2 = IDL.Record({ token: IDL.Nat32, seller: IDL.Text, price: IDL.Nat64, buyer: IDL.Text, time: IDL.Int });
+  const Listing = IDL.Record({ locked: IDL.Opt(IDL.Int), seller: IDL.Principal, price: IDL.Nat64 });
+  const Meta = IDL.Variant({ nonfungible: IDL.Record({ metadata: IDL.Opt(IDL.Vec(IDL.Nat8)) }) });
+  const faelle: [any[], any[], any[]][] = [
+    [[IDL.Vec(Tx)], [IDL.Vec(Tx)], [[{ token: 'xyz', seller: p, price: 2n ** 63n + 5n, buyer: acc, time: 1642907152857080629n }]]],
+    [[IDL.Vec(Tx2)], [IDL.Vec(Tx2)], [[{ token: 4905, seller: acc, price: 115000000000n, buyer: acc, time: -7n }]]],
+    [[IDL.Vec(IDL.Tuple(IDL.Nat32, Listing, Meta))], [IDL.Vec(IDL.Tuple(IDL.Nat32, Listing, IDL.Reserved))],
+      [[[7, { locked: [123n], seller: p, price: 0n }, { nonfungible: { metadata: [Uint8Array.from([1, 2])] } }]]]],
+    [[IDL.Vec(IDL.Tuple(IDL.Nat32, IDL.Text))], [IDL.Vec(IDL.Tuple(IDL.Nat32, IDL.Text))], [[[0, acc], [9999, 'ü€']]]],
+  ];
+  const norm = (x: any): any => typeof x === 'bigint' ? `n${x}` : x?.toText ? `p${x.toText()}` : Array.isArray(x) ? x.map(norm)
+    : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, norm(v)])) : x;
+  for (const [enc, dec, werte] of faelle) {
+    const b = IDL.encode(enc, werte), ref = IDL.decode(dec, b), mine = decode(b);
+    // Reserved liefert bei @icp-sdk null, der eigene Decoder die echten Daten: dritte Spalte bei Listings nicht vergleichen.
+    const kurz = (v: any) => (dec[0].display().includes('reserved') ? v[0].map((r: any) => r.slice(0, 2)) : v);
+    assert.deepEqual(norm(kurz(mine)), norm(kurz(ref)));
+  }
+});
