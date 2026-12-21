@@ -172,3 +172,12 @@ test('Candid: eigener Decoder liefert dasselbe wie @icp-sdk (EXT alt und neu, Li
     assert.deepEqual(norm(kurz(mine)), norm(kurz(ref)));
   }
 });
+
+test('canisterZustand: leer, gestoppt, eingefroren, läuft', async () => {
+  const { canisterZustand } = await import('../src/lib.ts');
+  assert.equal(canisterZustand('IC0537', 'Attempted to execute a message, but the canister contains no Wasm module..'), 'leer');
+  assert.equal(canisterZustand('IC0508', 'Canister x is stopped and therefore does not have a CallContextManager'), 'gestoppt');
+  assert.equal(canisterZustand('IC0207', 'Canister x is out of cycles'), 'eingefroren');
+  assert.equal(canisterZustand('IC0536', "Canister has no query method 'availableCycles'"), null);
+  assert.equal(canisterZustand(undefined, ''), null);
+});

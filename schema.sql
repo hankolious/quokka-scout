@@ -3,7 +3,9 @@ CREATE TABLE IF NOT EXISTS collections (
   id TEXT PRIMARY KEY, name TEXT, alias TEXT, interface TEXT,
   supply INTEGER, floor INTEGER, floor_usd INTEGER, listed INTEGER, holders INTEGER,
   volume INTEGER, volume_usd INTEGER, sales INTEGER, first_sale INTEGER, last_sale INTEGER,
-  indexed_at INTEGER
+  indexed_at INTEGER,
+  -- Canister-Zustand, wöchentlich: ok, leer (kein Wasm, Cycles aus), gestoppt, eingefroren; cycles aus availableCycles o. ä.
+  status TEXT, cycles REAL, status_t INTEGER
 );
 -- Zweitmarkt-Verkäufe. Archiv und Indexer treffen sich über den UNIQUE-Schlüssel.
 CREATE TABLE IF NOT EXISTS sales (

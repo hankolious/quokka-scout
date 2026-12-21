@@ -164,3 +164,12 @@ export function kursAus(j: any): number | null {
 }
 // e8s und Kurs -> USD in 1/10000 $ wie im Archiv.
 export const usdE4 = (e8s: number, usd: number) => Math.round(e8s / 1e8 * usd * 1e4);
+
+// Zustand eines Canisters aus der Ablehnung einer Query. null heißt: Canister läuft (z. B. nur Methode unbekannt).
+// IC0537: kein Wasm mehr, passiert, wenn die Cycles ausgehen (das IC entfernt den Code). IC0207: eingefroren, zu wenig Cycles.
+export function canisterZustand(code: string | null | undefined, msg = ''): 'leer' | 'gestoppt' | 'eingefroren' | null {
+  if (code === 'IC0537' || /no Wasm module/i.test(msg)) return 'leer';
+  if (code === 'IC0508' || /is stopped/i.test(msg)) return 'gestoppt';
+  if (code === 'IC0207' || /out of cycles|frozen/i.test(msg)) return 'eingefroren';
+  return null;
+}

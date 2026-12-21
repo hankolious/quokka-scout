@@ -26,12 +26,19 @@ function toText(bytes) {
 const tid = (cid, i) => toText([10, 116, 105, 100, ...fromText(cid), i >>> 24, (i >>> 16) & 255, (i >>> 8) & 255, i & 255]);
 const VIDEO = /\.(mp4|webm|mov)(\?|#|$)/i;
 const leer = '<img alt="" src="logo.png" class="leer">';
+// Canister ohne Code (Cycles aus), gestoppt oder eingefroren: Logo mit roter Schrift statt Bild. Füllt route() aus /collections.
+let ZUSTAND = new Map();
+const tot = cid => { const x = t(ZUSTAND.get(cid) === "gestoppt" ? "Canister gestoppt" : "Canister out of cycles"); return `<span class="tot" title="${x}"><img alt="" src="logo.png"><b>${x}</b></span>`; };
+const T_CYC = 1e12;
+const cyclesText = (c) => c.status && c.status !== 'ok' ? `<span class="ab">${t(c.status === 'gestoppt' ? 'Canister gestoppt' : 'Canister out of cycles')}</span>`
+  : c.cycles == null ? '–' : `<span class="${c.cycles < 0.5 * T_CYC ? 'ab' : c.cycles < T_CYC ? 'warn' : ''}">${(c.cycles / T_CYC).toLocaleString(locale(), { maximumFractionDigits: 2 })} T</span>`;
 const video = (src, big) => `<video src="${esc(src)}${big ? '' : '#t=0.1'}" muted loop playsinline preload="metadata" ${big ? 'autoplay controls' : ''}></video>`;
 // ponytail: feste Liste. Diese Canister liefern ein SVG, das seine Ebenen (PNG) aus einem zweiten Canister nachlädt.
 // In <img> lädt der Browser keine externen Ebenen, als <object> schon (mit Animation). Neue Fälle hier ergänzen.
 const SVG_DOC = new Set(['pk6rk-6aaaa-aaaae-qaazq-cai', 'dhiaa-ryaaa-aaaae-qabva-cai', '4ggk4-mqaaa-aaaae-qad6q-cai', 'u2kyg-aaaaa-aaaag-qc5ja-cai']);
 // Bild oder Video eines Tokens. row trägt thumb/media aus der Archiv-Zuordnung, sonst fragen wir den EXT-Canister.
 function pic(c, token, row = {}, alt = '', big = false) {
+  if (ZUSTAND.has(c.id)) return tot(c.id);
   // Klein: zuerst das vorberechnete WebP (thumbs.ts), bei 404 das bisherige Bild aus data-fb.
   const orig = quelle(c, token, row, alt, big);
   return big || token == null ? orig : `<img loading="lazy" alt="${esc(alt)}" src="${API}/thumb/${c.id}/${token}" data-fb="${esc(orig)}">`;
@@ -142,6 +149,7 @@ async function sammlungsliste() {
       { label: 'Gelistet', key: 'listed', num: 1, html: r => num(r.listed) },
       { label: 'Marktwert', key: 'cap', num: 1, sort: r => r.floor * r.supply || null, html: r => icp(r.floor * r.supply || null), csv: r => r.floor && r.supply ? r.floor * r.supply / 1e8 : '' },
       { label: 'Stück', key: 'supply', num: 1, html: r => num(r.supply) },
+      { label: 'Cycles', key: 'cycles', num: 1, sort: r => r.status && r.status !== 'ok' ? -1 : r.cycles, html: cyclesText, csv: r => r.status && r.status !== 'ok' ? r.status : r.cycles == null ? '' : r.cycles / T_CYC },
       { label: 'Letzter Verkauf', key: 'last_sale', html: r => datum(r.last_sale) },
       { label: 'Canister', key: 'id', html: r => `<span class="mono">${r.id}</span>` },
     ],
@@ -157,7 +165,7 @@ async function sammlung(id, reiter = 'uebersicht') {
     <div class="zahlen">
       ${[['Floor', icp(c.floor) + ' ICP' + dollar(c.floor)], ['Volumen', icp(c.volume) + ' ICP'], ['Volumen USD', usd(c.volume_usd)], ['Verkäufe', num(c.sales)],
         ['Halter', num(c.holders)], ['Gelistet', num(c.listed)], ['Stück', num(c.supply)], ['Erstverkäufe', num(c.primary?.n)],
-        ['Erster Verkauf', datum(c.first_sale)], ['Letzter Verkauf', datum(c.last_sale)]].map(([k, v]) => `<div class="zahl"><span>${t(k)}</span><b>${v}</b></div>`).join('')}
+        ['Erster Verkauf', datum(c.first_sale)], ['Letzter Verkauf', datum(c.last_sale)], ['Cycles', cyclesText(c)]].map(([k, v]) => `<div class="zahl"><span>${t(k)}</span><b>${v}</b></div>`).join('')}
     </div>
     <div class="reiter" role="tablist">${['uebersicht', 'halter', 'verkaeufe', 'listings', 'nfts', 'erstverkaeufe', 'snapshot'].map(r => `<button role="tab" aria-selected="${r === reiter}" data-r="${r}">${t({ uebersicht: 'Übersicht', halter: 'Halter', verkaeufe: 'Verkäufe', listings: 'Listings', nfts: 'NFTs', erstverkaeufe: 'Erstverkäufe', snapshot: 'Halter-Snapshot' }[r])}</button>`).join('')}</div>
     <div id="t"></div>`;
@@ -584,6 +592,7 @@ async function route() {
   for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === aktiv ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   app.innerHTML = `<p class="dim">${t('Lade …')}</p>`;
   KURS ??= (await get('/rate').catch(() => ({}))).usd ?? 0;
+  if (!ZUSTAND.size) ZUSTAND = new Map((await sammlungen().catch(() => [])).filter(c => c.status && c.status !== 'ok').map(c => [c.id, c.status]));
   try {
     if (seite === 'c' && id) await sammlung(id, sub);
     else if (seite === 'w' && id) await portfolio(decodeURIComponent(id), sub);

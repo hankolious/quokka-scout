@@ -3,7 +3,7 @@ import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
 import { decode } from './candid.ts';
 import { befehl, beschreibung, nachricht, sprache, tgText, treffer, type Alert, type Item, type Lang } from './telegram.ts';
-import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
+import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, canisterZustand, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
 // TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
 type Env = { DB: D1Database; IC_HOST: string; BATCH: string; MARKT?: string; TG_TOKEN?: string; TG_SECRET?: string; TG_API?: string; SCOUT_URL?: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
@@ -503,7 +503,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     'SELECT t / 86400000 * 86400000 day, count(*) n, sum(price) volume FROM sales WHERE t >= ? GROUP BY day ORDER BY day', Date.now() - 730 * 864e5))
     .map((r: any) => [r.day, r.n, r.volume]));
   if (what === 'collections') return json(await all(
-    `SELECT id,name,interface,supply,floor,listed,holders,volume,volume_usd,sales,last_sale,indexed_at,
+    `SELECT id,name,interface,supply,floor,listed,holders,volume,volume_usd,sales,last_sale,indexed_at,status,cycles,
        (SELECT min(token) FROM owners o WHERE o.cid=c.id) first_token,
        (SELECT thumb FROM media m WHERE m.cid=c.id AND m.thumb IS NOT NULL LIMIT 1) cover
      FROM collections c ORDER BY volume DESC NULLS LAST`));
@@ -661,8 +661,36 @@ async function cron(env: Env) {
     out['markt:' + c.id] = await indexCollection(env, c.id, 'EXT', true).catch(e => ({ error: String(e).slice(0, 200) }));
   }));
   for (const c of results) { out[c.id] = await indexCollection(env, c.id, c.interface).catch(e => ({ error: String(e).slice(0, 200) })); console.log(c.id, JSON.stringify(out[c.id])); }
+  out.zustand = await canisterRunde(env).catch(e => ({ error: String(e).slice(0, 200) }));
   out.alarme = await alarme(env).catch(e => ({ error: String(e).slice(0, 200) }));
   return out;
+}
+
+// Wöchentlich je Sammlung: läuft der Canister, und wie viele Cycles hat er? Nur Query-Calls, die kosten uns keine Cycles.
+// Je Cron-Lauf 40 Canister, damit sind alle ~1.050 in knapp einer halben Stunde durch.
+const CYCLES_METHODEN = ['availableCycles', 'getCycles', 'get_cycles', 'cycles'];
+async function canisterRunde(env: Env) {
+  const now = Date.now(), agent = await agentFuer(env);
+  const ids = (await env.DB.prepare(`SELECT id FROM collections WHERE id LIKE '%-cai' AND coalesce(status_t, 0) < ? ORDER BY status_t NULLS FIRST LIMIT 40`)
+    .bind(now - 7 * 864e5).all<any>()).results.map(r => r.id as string);
+  const pruefen = async (cid: string): Promise<[string, number | null] | null> => {
+    for (const methodName of CYCLES_METHODEN) {
+      const r: any = await agent.query(cid, { methodName, arg: new Uint8Array([68, 73, 68, 76, 0, 0]) }).catch(e => ({ status: 'error', reject_message: String(e) }));
+      if (r.status === 'replied') { const v = decode(r.reply.arg)[0]; return ['ok', typeof v === 'bigint' ? Number(v) : null]; }
+      const z = canisterZustand(r.error_code, r.reject_message);
+      if (z) return [z, null];
+      if (r.status === 'error') return null; // Netz o. ä.: nächste Woche bzw. nächster Lauf
+      if (r.error_code !== 'IC0536') return ['ok', null]; // Methode da, aber Fehler: Canister läuft
+    }
+    return ['ok', null];
+  };
+  const sql: string[] = []; let n = 0;
+  for (let i = 0; i < ids.length; i += 8) await Promise.all(ids.slice(i, i + 8).map(async cid => {
+    const r = await pruefen(cid);
+    if (r) { n++; sql.push(`UPDATE collections SET status='${r[0]}', cycles=${r[1] ?? 'NULL'}, status_t=${now} WHERE id='${cid}';`); }
+  }));
+  if (sql.length) await env.DB.batch(sql.map(s => env.DB.prepare(s)));
+  return { geprueft: n, von: ids.length };
 }
 
 // --- Telegram ---
