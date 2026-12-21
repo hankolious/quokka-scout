@@ -181,3 +181,7 @@ h2.mit-leiste .leiste { margin: 0 0 0 auto; font-size: 14px; font-weight: 400; l
 .handeln-klein { font-size: 12px; white-space: nowrap; color: var(--berry-2); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; }
 .handeln-klein:hover { border-color: var(--berry-2); }
 .stern { background: none; border: 0; color: var(--berry-2); font-size: .8em; cursor: pointer; padding: 0 4px; vertical-align: middle; }
+/* Wert-Reiter: erstes NFT einer Sammlung mit Zähler wie bei nftGeek */
+.stapel { position: relative; display: inline-block; width: 64px; height: 64px; }
+.stapel img, .stapel video { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; }
+.stapel span { position: absolute; top: -6px; right: -10px; background: var(--panel-2); border: 1px solid var(--line); color: var(--snow); font-size: 12px; font-weight: 600; padding: 1px 6px; border-radius: 10px; }

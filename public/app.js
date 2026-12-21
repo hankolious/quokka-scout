@@ -235,16 +235,16 @@ async function sammlung(id, reiter = 'uebersicht') {
   }
 }
 
-async function portfolio(id, reiter = 'nfts') {
+async function portfolio(id, reiter = 'wert') {
   const w = await get('/wallet/' + encodeURIComponent(id));
   const wert = w.tokens.reduce((s, t) => s + (t.floor ?? 0), 0);
   const gruppen = [...w.tokens.reduce((m, t) => m.set(t.cid, [...(m.get(t.cid) ?? []), t]), new Map()).values()];
   const gv = (w.sold.volume ?? 0) + wert - (w.bought.volume ?? 0);
   document.title = 'Wallet ' + kurz(id) + ' | Quokka Scout';
-  const R = { nfts: `NFTs (${num(w.tokens.length)})`, aktivitaet: t('Käufe und Verkäufe ({0})', num(w.activity.length)), listings: t('Gelistet ({0})', num(w.listed.length)), erstkaeufe: t('Erstkäufe ({0})', num(w.primary.length)), tokens: 'Tokens', tokentx: t('Token-Transaktionen') };
+  const R = { wert: t('Wert'), nfts: `NFTs (${num(w.tokens.length)})`, aktivitaet: t('Käufe und Verkäufe ({0})', num(w.activity.length)), listings: t('Gelistet ({0})', num(w.listed.length)), erstkaeufe: t('Erstkäufe ({0})', num(w.primary.length)), tokens: 'Tokens', tokentx: t('Token-Transaktionen') };
   app.innerHTML = `<div class="kopf"><div><h1>Wallet <button id="merken" class="klein">${meine().includes(id) ? t('Im Portfolio') : t('Zum Portfolio')}</button></h1>
       ${w.name ? `<div class="pille">${esc(w.name)}</div>` : ''}${w.principal ? `<div class="mono dim">Principal ${esc(w.principal)}</div>` : ''}<div class="mono dim">Account-ID ${esc(w.account)}</div></div></div>
-    ${zahlen([['NFTs', num(w.tokens.length)], ['Sammlungen', num(gruppen.length)], ['Wert nach Floor', icp(wert) + ' ICP'],
+    ${zahlen([['NFTs', num(w.tokens.length)], ['Sammlungen', num(gruppen.length)], ['Wert nach Floor', icp(wert) + ' ICP' + dollar(wert)],
       ['Gekauft', `${num(w.bought.n)} · ${icp(w.bought.volume)} ICP`], ['Verkauft', `${num(w.sold.n)} · ${icp(w.sold.volume)} ICP`],
       ['Gewinn/Verlust', `<span class="${gv >= 0 ? 'auf' : 'ab'}">${gv >= 0 ? '+' : ''}${icp(gv)} ICP</span>`]])}
     <p class="dim klein">${t('Gewinn/Verlust = Verkäufe + heutiger Floor-Wert − Käufe, nur Zweitmarkt.')}</p>
@@ -253,7 +253,22 @@ async function portfolio(id, reiter = 'nfts') {
   app.querySelector('.reiter').onclick = e => { const r = e.target.dataset.r; if (r) location.hash = `#/w/${encodeURIComponent(id)}/${r}`; };
   app.querySelector('#merken').onclick = e => { if (!meine().includes(id)) localStorage.setItem('wallets', JSON.stringify([...meine(), id])); e.target.textContent = t('Im Portfolio'); };
   const el = app.querySelector('#inhalt');
-  if (reiter === 'nfts') {
+  const inUsd = e8s => KURS && e8s != null ? Math.round(e8s / 1e8 * KURS * 1e4) : null;
+  if (reiter === 'wert') {
+    // Wie nftGeek: je Sammlung Anzahl, Floor und Wert (Floor mal Anzahl) in ICP und USD. NFTs ohne Floor zählen mit 0.
+    const rows = gruppen.map(g => ({ cid: g[0].cid, interface: g[0].interface, name: g[0].name, n: g.length, erstes: g[0],
+      floor: g[0].floor ?? null, wert: g[0].floor == null ? null : g[0].floor * g.length })).sort((a, b) => (b.wert ?? -1) - (a.wert ?? -1));
+    el.innerHTML = zahlen([['NFTs', num(w.tokens.length)], ['Floor-Wert ICP', icp(wert) + ' ICP'], ['Floor-Wert USD', usd(inUsd(wert))]]) + '<div id="wt"></div>';
+    tabelle(el.querySelector('#wt'), { rows, name: 'wert-' + kurz(id), filter: r => r.name, cols: [
+      { label: 'Sammlung', key: 'name', html: r => `<a class="name" href="#/c/${r.cid}">${esc(r.name)}</a>` },
+      { label: 'NFTs', key: 'erstes', sort: r => r.n, html: r => `<a class="stapel" href="#/c/${r.cid}">${pic({ id: r.cid, interface: r.interface }, r.erstes.token, r.erstes)}${r.n > 1 ? `<span>+${r.n - 1}</span>` : ''}</a>`, csv: r => r.n },
+      { label: 'Anzahl', key: 'n', num: 1 },
+      { label: 'Floor ICP', key: 'floor', num: 1, html: r => icp(r.floor), csv: r => r.floor == null ? '' : r.floor / 1e8 },
+      { label: 'Floor USD', key: 'floor', num: 1, html: r => usd(inUsd(r.floor)), csv: r => r.floor == null ? '' : inUsd(r.floor) / 1e4 },
+      { label: 'Wert ICP', key: 'wert', num: 1, html: r => `<b>${icp(r.wert)}</b>`, csv: r => r.wert == null ? '' : r.wert / 1e8 },
+      { label: 'Wert USD', key: 'wert', num: 1, html: r => usd(inUsd(r.wert)), csv: r => r.wert == null ? '' : inUsd(r.wert) / 1e4 },
+    ] });
+  } else if (reiter === 'nfts') {
     // Nach Sammlung gruppiert, teuerste Sammlung (Floor mal Anzahl) zuerst.
     gruppen.sort((a, b) => (b[0].floor ?? 0) * b.length - (a[0].floor ?? 0) * a.length);
     el.innerHTML = `<div class="leiste"><button id="pcsv">CSV</button></div>` + (gruppen.map(g => { const c = { id: g[0].cid, interface: g[0].interface };

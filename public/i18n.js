@@ -56,6 +56,8 @@ const W = {
   'nftGeek-Abzug 19.12.2026': ['nftGeek snapshot 19 Dec 2026', 'copia de nftGeek 19/12/2026'],
   'Käufe und Verkäufe ({0})': ['Buys and sales ({0})', 'Compras y ventas ({0})'],
   'Gelistet ({0})': ['Listed ({0})', 'Listados ({0})'],
+  'Wert': ['Value', 'Valor'], 'Floor-Wert ICP': ['Floor value, ICP', 'Valor floor, ICP'], 'Floor-Wert USD': ['Floor value, USD', 'Valor floor, USD'],
+  'Wert ICP': ['Value, ICP', 'Valor, ICP'], 'Wert USD': ['Value, USD', 'Valor, USD'], 'Anzahl': ['Count', 'Cantidad'], 'Floor USD': ['Floor, USD', 'Floor, USD'], 'Floor ICP': ['Floor, ICP', 'Floor, ICP'],
   'Wert nach Floor': ['Value at floor', 'Valor según floor'],
   'Gekauft': ['Bought', 'Comprado'],
   'Verkauft': ['Sold', 'Vendido'],
