@@ -59,7 +59,8 @@ document.addEventListener('error', e => {
   if (el.tagName !== 'IMG' || el.classList.contains('leer')) return;
   if (el.dataset.fb) { el.outerHTML = el.dataset.fb; return; }
   const proxy = el.dataset.cid && `${API}/img/${el.dataset.cid}/${el.dataset.token}`;
-  if (el.src.includes('&type=thumbnail')) el.src = el.src.replace('&type=thumbnail', '');
+  // Ohne Thumbnail gleich über den Worker: der löst SVG-Hüllen mit externem Bild auf (im <img> bliebe sonst alles leer).
+  if (el.src.includes('&type=thumbnail')) el.src = proxy || el.src.replace('&type=thumbnail', '');
   else if (proxy && !el.src.includes('/img/')) el.src = proxy;
   else if (proxy && !el.dataset.vid) el.outerHTML = video(proxy, !!el.dataset.big);
   else el.outerHTML = leer;

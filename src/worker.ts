@@ -35,9 +35,14 @@ const httpIdl = ({ IDL }: any) => {
 const MAX_BYTES = 20_000_000;
 
 async function image(env: Env, cid: string, token: number): Promise<Response> {
+  // Erst das Thumbnail, sonst das volle Bild: manche Canister (8 Years Gang) lehnen &type=thumbnail ab.
+  const erst = await imageUrl(env, cid, `/?tokenid=${tokenIdentifier(cid, token)}&type=thumbnail`).catch(() => null);
+  return erst?.ok ? erst : imageUrl(env, cid, `/?tokenid=${tokenIdentifier(cid, token)}`);
+}
+async function imageUrl(env: Env, cid: string, pfad: string): Promise<Response> {
   const agent = await agentFuer(env);
   const a: any = Actor.createActor(httpIdl, { agent, canisterId: cid });
-  const r = await a.http_request({ url: `/?tokenid=${tokenIdentifier(cid, token)}&type=thumbnail`, method: 'GET', body: [], headers: [] });
+  const r = await a.http_request({ url: pfad, method: 'GET', body: [], headers: [] });
   if (r.status_code !== 200) return new Response('not found', { status: 404 });
   const parts: Uint8Array[] = [Uint8Array.from(r.body)];
   let size = parts[0].length;
@@ -54,6 +59,17 @@ async function image(env: Env, cid: string, token: number): Promise<Response> {
   if (/text\/html/.test(type)) {
     const src = new TextDecoder().decode(body.subarray(0, 20_000)).match(/<(?:img|video|source)[^>]+src=['"](https:\/\/[^'"]+)['"]/i)?.[1];
     return src ? new Response(null, { status: 302, headers: { location: src, 'cache-control': 'public, max-age=604800' } }) : new Response('not media', { status: 415 });
+  }
+  // SVG, das nur ein externes Bild einbettet (8 Years Gang u. a.): Browser laden das in <img> nicht, also direkt dorthin.
+  if (/svg/.test(type) && body.length < 4000) {
+    const svg = new TextDecoder().decode(body), hrefs = [...svg.matchAll(/<image[^>]+href=['"](https:\/\/[^'"]+)['"]/gi)];
+    if (hrefs.length === 1) {
+      // Ziel einmal anfragen: Ist dessen Canister leer, gestoppt oder eingefroren, zeigen wir das Platzhalterbild mit roter Schrift.
+      const ziel = hrefs[0][1].replace('.raw.ic0.app', '.raw.icp0.io');
+      // Jeder 5xx zählt: die Fehlertexte des Gateways schwanken. Den Platzhalter nur eine Stunde merken, falls es vorübergehend war.
+      const tot = await fetch(ziel, { method: 'HEAD' }).then(r => r.status >= 500).catch(() => false);
+      return new Response(null, { status: 302, headers: { location: tot ? '/tot.png' : ziel, 'cache-control': `public, max-age=${tot ? 3600 : 86400}` } });
+    }
   }
   if (!/^(image|video)\//.test(type)) return new Response('not media', { status: 415 });
   return new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=604800, immutable', 'access-control-allow-origin': '*' } });
@@ -409,6 +425,9 @@ async function api(req: Request, env: Env): Promise<Response> {
       befehleDe: await tg(env, 'setMyCommands', { language_code: 'de', commands: Object.entries({ floor: 'Notification, wenn der Floor fällt', listing: 'Notification bei neuen Listings bis Preis', wallet: 'Notification bei Käufen, Verkäufen, Transfers einer Wallet', feed: 'Jeder Verkauf und jedes Listing einer Sammlung (oder all)', test: 'Letzten Verkauf, Listing, Rückzug schicken',
         list: 'Deine Notifications', del: 'Eine Notification löschen', stop: 'Alle Notifications löschen', help: 'So funktioniert es' }).map(([command, description]) => ({ command, description })) }),
     });
+    // Test in einen bekannten Chat schicken (chat, optional thread), z. B. nachdem der Bot in eine Gruppe kam.
+    if (id === 'telegram-test') { const c = Number(url.searchParams.get('chat')), th = Number(url.searchParams.get('thread')) || null;
+      await testSenden(env, c, th, (url.searchParams.get('lang') as Alert['lang']) ?? 'de'); return json({ ok: true, chat: c, thread: th }); }
     if (id === 'telegram-info') return json({ webhook: await tg(env, 'getWebhookInfo', {}), bot: (await tg(env, 'getMe', {})).result?.username });
     if (id === 'alarme') return json(await alarme(env));
     if (id === 'thumb') {
@@ -457,7 +476,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     const hit = await cache.match(key);
     if (hit) return hit;
     const res = await image(env, id, Number(sub)).catch(() => new Response('not found', { status: 404 }));
-    if (res.ok) await cache.put(key, res.clone());
+    if (res.ok || res.status === 302) await cache.put(key, res.clone());
     return res;
   }
   if (what === 'market') {
@@ -705,13 +724,28 @@ const senden = (env: Env, chat: number, text: string, thread?: number | null) =>
 const sammlungFinden = (env: Env, x: string) => env.DB.prepare(`SELECT id, name FROM collections WHERE id=?1 OR lower(alias)=lower(?1) OR lower(name)=lower(?1)
   OR name LIKE '%' || ?1 || '%' ORDER BY (id=?1 OR lower(alias)=lower(?1) OR lower(name)=lower(?1)) DESC, volume DESC NULLS LAST LIMIT 1`).bind(x).first<any>();
 
+// Letzter Verkauf, letztes Listing, letzter Rückzug aus dem Feed, wie eine Feed-Notification. Speichert nichts. Für /test und die Admin-Route.
+async function testSenden(env: Env, chat: number, thread: number | null, lang: Alert['lang']) {
+  const db = env.DB;
+  const antwort = (k: Parameters<typeof tgText>[0], ...a: (string | number)[]) => senden(env, chat, tgText(k, lang, ...a), thread);
+    const q1 = (s: string) => db.prepare(s).first<any>();
+    const rows = [await q1(`SELECT 'sale' src, s.*, c.name FROM sales s JOIN collections c ON c.id=s.cid ORDER BY s.t DESC LIMIT 1`),
+      await q1(`SELECT 'event' src, e.*, c.name FROM events e JOIN collections c ON c.id=e.cid WHERE e.kind='listed' ORDER BY e.t DESC LIMIT 1`),
+      await q1(`SELECT 'event' src, e.*, c.name FROM events e JOIN collections c ON c.id=e.cid WHERE e.kind='removed' ORDER BY e.t DESC LIMIT 1`)].filter(Boolean);
+    const a: Alert = { id: 0, chat, kind: 'feed', cid: null, account: null, principal: null, max: null, lang, thread };
+    await antwort('testKopf');
+    for (const r of rows) await senden(env, chat, nachricht(a, r as Item, env.SCOUT_URL ?? ''), thread);
+}
+
 async function tgUpdate(env: Env, u: any) {
   // Bot neu in einer Gruppe: kurz sagen, wie man den Feed in ein Thema holt (sonst merkt niemand, dass er da ist).
   const cm = u.my_chat_member;
   if (cm && ['group', 'supergroup'].includes(cm.chat?.type) && ['member', 'administrator'].includes(cm.new_chat_member?.status)
     && !['member', 'administrator'].includes(cm.old_chat_member?.status)) {
     console.log('tg: in Gruppe aufgenommen', cm.chat.id, cm.chat.title);
-    return senden(env, cm.chat.id, tgText('willkommen', sprache(cm.from?.language_code)));
+    const l = sprache(cm.from?.language_code);
+    await senden(env, cm.chat.id, tgText('willkommen', l));
+    return testSenden(env, cm.chat.id, null, l);
   }
   const m = u.message;
   if (m?.chat?.id) console.log('tg: Nachricht', m.chat.type, m.chat.id, m.is_topic_message ? m.message_thread_id : '-', (m.text ?? '').slice(0, 40));
@@ -720,17 +754,7 @@ async function tgUpdate(env: Env, u: any) {
   const { cmd, name, preis, arg } = befehl(m.text);
   const antwort = (k: Parameters<typeof tgText>[0], ...a: (string | number)[]) => senden(env, chat, tgText(k, lang, ...a), thread);
   const db = env.DB;
-  if (cmd === '/test') {
-    // Letzter Verkauf, letztes Listing, letzter Rückzug aus dem Feed, wie eine Feed-Notification. Speichert nichts.
-    const q1 = (s: string) => db.prepare(s).first<any>();
-    const rows = [await q1(`SELECT 'sale' src, s.*, c.name FROM sales s JOIN collections c ON c.id=s.cid ORDER BY s.t DESC LIMIT 1`),
-      await q1(`SELECT 'event' src, e.*, c.name FROM events e JOIN collections c ON c.id=e.cid WHERE e.kind='listed' ORDER BY e.t DESC LIMIT 1`),
-      await q1(`SELECT 'event' src, e.*, c.name FROM events e JOIN collections c ON c.id=e.cid WHERE e.kind='removed' ORDER BY e.t DESC LIMIT 1`)].filter(Boolean);
-    const a: Alert = { id: 0, chat, kind: 'feed', cid: null, account: null, principal: null, max: null, lang, thread };
-    await antwort('testKopf');
-    for (const r of rows) await senden(env, chat, nachricht(a, r as Item, env.SCOUT_URL ?? ''), thread);
-    return;
-  }
+  if (cmd === '/test') return testSenden(env, chat, thread, lang);
   if (cmd === '/floor' || cmd === '/listing' || cmd === '/wallet' || cmd === '/feed') {
     if (((await db.prepare('SELECT count(*) n FROM tg_alerts WHERE chat=?').bind(chat).first<any>())?.n ?? 0) >= 20) return antwort('zuViele');
     const a: Alert = { id: 0, chat, kind: cmd.slice(1) as Alert['kind'], cid: null, account: null, principal: null, max: preis, lang };
