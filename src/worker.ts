@@ -3,7 +3,7 @@ import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
 import { decode } from './candid.ts';
 import { befehl, beschreibung, nachricht, sprache, tgText, treffer, type Alert, type Item, type Lang } from './telegram.ts';
-import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, canisterZustand, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
+import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, canisterZustand, canisterIds, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
 // TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
 type Env = { DB: D1Database; IC_HOST: string; BATCH: string; MARKT?: string; TG_TOKEN?: string; TG_SECRET?: string; TG_API?: string; SCOUT_URL?: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
@@ -523,6 +523,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     .map((r: any) => [r.day, r.n, r.volume]));
   if (what === 'collections') return json(await all(
     `SELECT id,name,interface,supply,floor,listed,holders,volume,volume_usd,sales,last_sale,indexed_at,status,cycles,
+       (SELECT count(*) FROM canisters k WHERE k.cid=c.id) bild_n, (SELECT count(*) FROM canisters k WHERE k.cid=c.id AND k.status<>'ok') bild_tot,
        (SELECT min(token) FROM owners o WHERE o.cid=c.id) first_token,
        (SELECT thumb FROM media m WHERE m.cid=c.id AND m.thumb IS NOT NULL LIMIT 1) cover
      FROM collections c ORDER BY volume DESC NULLS LAST`));
@@ -532,7 +533,8 @@ async function api(req: Request, env: Env): Promise<Response> {
         (SELECT thumb FROM media m WHERE m.cid=c.id AND m.thumb IS NOT NULL LIMIT 1) cover FROM collections c WHERE id=?`).bind(id).first();
       if (!c) return json({ error: 'not found' }, 404);
       const primary = await db.prepare('SELECT count(*) n, sum(price) volume FROM primary_sales WHERE cid=?').bind(id).first();
-      return json({ ...c, primary });
+      const canister = (await db.prepare('SELECT canister, status, cycles, t FROM canisters WHERE cid=? ORDER BY canister').bind(id).all()).results;
+      return json({ ...c, primary, canister });
     }
     if (sub === 'holders') return json(await all(
       'SELECT account, max(principal) principal, count(*) tokens FROM owners WHERE cid=? GROUP BY account ORDER BY tokens DESC LIMIT ? OFFSET ?', id, limit, offset));
@@ -690,26 +692,53 @@ async function cron(env: Env) {
 const CYCLES_METHODEN = ['availableCycles', 'getCycles', 'get_cycles', 'cycles'];
 async function canisterRunde(env: Env) {
   const now = Date.now(), agent = await agentFuer(env);
-  const ids = (await env.DB.prepare(`SELECT id FROM collections WHERE id LIKE '%-cai' AND coalesce(status_t, 0) < ? ORDER BY status_t NULLS FIRST LIMIT 40`)
-    .bind(now - 7 * 864e5).all<any>()).results.map(r => r.id as string);
+  // 6 Sammlungen je Lauf: je bis zu 24 Bildabrufe plus die Abfragen der gefundenen Canister (Cloudflare-Grenze für Unteranfragen).
+  const cols = (await env.DB.prepare(`SELECT id, interface FROM collections WHERE id LIKE '%-cai' AND coalesce(status_t, 0) < ? ORDER BY status_t NULLS FIRST LIMIT 6`)
+    .bind(now - 7 * 864e5).all<any>()).results;
   const pruefen = async (cid: string): Promise<[string, number | null] | null> => {
     for (const methodName of CYCLES_METHODEN) {
       const r: any = await agent.query(cid, { methodName, arg: new Uint8Array([68, 73, 68, 76, 0, 0]) }).catch(e => ({ status: 'error', reject_message: String(e) }));
       if (r.status === 'replied') { const v = decode(r.reply.arg)[0]; return ['ok', typeof v === 'bigint' ? Number(v) : null]; }
       const z = canisterZustand(r.error_code, r.reject_message);
       if (z) return [z, null];
-      if (r.status === 'error') return null; // Netz o. ä.: nächste Woche bzw. nächster Lauf
+      if (r.status === 'error') return null; // Netz o. ä.: nächster Lauf
       if (r.error_code !== 'IC0536') return ['ok', null]; // Methode da, aber Fehler: Canister läuft
     }
     return ['ok', null];
   };
-  const sql: string[] = []; let n = 0;
-  for (let i = 0; i < ids.length; i += 8) await Promise.all(ids.slice(i, i + 8).map(async cid => {
+  const sql: string[] = []; let n = 0, bilder = 0;
+  for (let i = 0; i < cols.length; i += 4) await Promise.all(cols.slice(i, i + 4).map(async ({ id: cid, interface: iface }: any) => {
     const r = await pruefen(cid);
-    if (r) { n++; sql.push(`UPDATE collections SET status='${r[0]}', cycles=${r[1] ?? 'NULL'}, status_t=${now} WHERE id='${cid}';`); }
+    if (!r) return;
+    n++;
+    sql.push(`UPDATE collections SET status='${r[0]}', cycles=${r[1] ?? 'NULL'}, status_t=${now} WHERE id='${cid}';`);
+    if (r[0] !== 'ok') return;
+    // Bild-Canister finden: Adressen aus dem Archiv und 24 NFTs, gleichmäßig über die Token verteilt (Sammlungen wie 8 Years Gang teilen ihre Bilder auf mehrere Canister auf).
+    const gefunden = new Set<string>(), fehler: string[] = [];
+    for (const m of (await env.DB.prepare(`SELECT url, thumb FROM media WHERE cid=? AND (url LIKE '%-cai%' OR thumb LIKE '%-cai%') LIMIT 500`).bind(cid).all<any>()).results)
+      for (const x of canisterIds(`${m.url} ${m.thumb}`, cid)) gefunden.add(x);
+    if (iface === 'EXT') {
+      const g: any = await env.DB.prepare('SELECT min(token) a, max(token) b FROM owners WHERE cid=?').bind(cid).first();
+      if (g?.b != null) {
+        const toks = [...new Set(Array.from({ length: 24 }, (_, k) => Math.round(g.a + k * (g.b - g.a) / 23)))];
+        await Promise.all(toks.map(async t => {
+          const res = await fetch(`https://${cid}.raw.icp0.io/?tokenid=${tokenIdentifier(cid, t)}`, { signal: AbortSignal.timeout(10_000) }).catch(e => (fehler.push(String(e).slice(0, 80)), null));
+          if (!res) return;
+          if (!res.ok) fehler.push(`${t}:${res.status}`);
+          const ct = res.headers.get('content-type') ?? '';
+          const text = /svg|html|text|json/.test(ct) ? (await res.text()).slice(0, 20_000) : (res.body?.cancel(), '');
+          for (const x of canisterIds(`${res.url} ${text}`, cid)) gefunden.add(x);
+        }));
+      }
+    }
+    console.log('bildcanister', cid, iface, [...gefunden].join(' ') || '-', fehler.slice(0, 3).join(' | '));
+    for (const x of [...gefunden].slice(0, 25)) {
+      const z = await pruefen(x);
+      if (z) { bilder++; sql.push(`INSERT OR REPLACE INTO canisters (cid,canister,status,cycles,t) VALUES ('${cid}','${x}','${z[0]}',${z[1] ?? 'NULL'},${now});`); }
+    }
   }));
   if (sql.length) await env.DB.batch(sql.map(s => env.DB.prepare(s)));
-  return { geprueft: n, von: ids.length };
+  return { geprueft: n, von: cols.length, bildCanister: bilder };
 }
 
 // --- Telegram ---

@@ -11,7 +11,7 @@ const TOKEN = process.env.ADMIN_TOKEN, PARALLEL = Number(process.env.PARALLEL ??
 if (!api || !TOKEN || !ziele.length) { console.error('node thumbs.ts <api> <sammlung|top:N> ...  (ADMIN_TOKEN setzen)'); process.exit(1); }
 
 const tid = (c: string, i: number) => Principal.fromUint8Array(Uint8Array.from([10, 116, 105, 100, ...Principal.fromText(c).toUint8Array(), i >>> 24, (i >> 16) & 255, (i >> 8) & 255, i & 255])).toText();
-const get = async (u: string, ms = 300_000) => { const r = await fetch(u, { signal: AbortSignal.timeout(ms) }); if (!r.ok) throw new Error(`${r.status} ${u}`); return r; };
+const get = async (u: string, ms = 90_000) => { const r = await fetch(u, { signal: AbortSignal.timeout(ms) }); if (!r.ok) throw new Error(`${r.status} ${u}`); return r; };
 
 // SVG mit externen <image href> (Flowers): Ebenen einmal holen und als data: einbetten. Viele NFTs teilen Ebenen.
 const ebenen = new Map<string, Promise<string>>();
@@ -32,7 +32,15 @@ async function rechnen(url: string) {
   const r = await get(url), ct = r.headers.get('content-type') ?? '';
   if (/video|mp4|html/.test(ct)) throw new Error('kein Bild: ' + ct);
   let buf = Buffer.from(await r.arrayBuffer());
-  if (ct.includes('svg') || buf.subarray(0, 200).toString().includes('<svg')) buf = Buffer.from(await inline(buf.toString(), r.url));
+  if (ct.includes('svg') || buf.subarray(0, 200).toString().includes('<svg')) {
+    const svg = buf.toString();
+    // SVG, das sein Bild per <script>fetch("...") nachlädt (Pineapple Punks): im <img> läuft kein Script, also das Ziel direkt nehmen.
+    const geholt = svg.match(/<script[\s\S]*?fetch\(\s*["'](https:\/\/[^"']+)["']/)?.[1];
+    if (geholt) return rechnen(geholt.replace('.raw.ic0.app', '.raw.icp0.io'));
+    // Hülle mit genau einem eingebetteten Rasterbild (Personal DAO OG Pass: 1 px große SVG): das Bild selbst verkleinern.
+    const data = [...svg.matchAll(/href="data:image\/(?:png|jpeg|webp|gif);base64,([^"]+)"/g)];
+    buf = data.length === 1 ? Buffer.from(data[0][1], 'base64') : Buffer.from(await inline(svg, r.url));
+  }
   const pages = (await sharp(buf, { animated: true }).metadata()).pages ?? 1;
   return sharp(buf, { animated: pages > 1 }).resize(256, 256, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 70, effort: 4 }).toBuffer();
 }
@@ -41,7 +49,8 @@ const srcKey = (src: string) => createHash('sha256').update(src).digest('hex').s
 async function eins(c: any, n: any) {
   // Mit Bildadresse aus dem Abzug: einmal je Adresse ablegen (u=...), der Worker leitet jedes NFT dorthin.
   const src = n.thumb ?? n.media, ziel = src ? `u=${srcKey(src)}` : `cid=${c.id}&token=${n.token}`;
-  if ((await fetch(src ? `${api}/thumb/u/${srcKey(src)}` : `${api}/thumb/${c.id}/${n.token}`, { method: 'HEAD' })).ok) return 'da';
+  // Netzfehler hier nicht durchschlagen lassen: dann eben neu rechnen, die Ablage überschreibt.
+  if ((await fetch(src ? `${api}/thumb/u/${srcKey(src)}` : `${api}/thumb/${c.id}/${n.token}`, { method: 'HEAD' }).catch(() => null))?.ok) return 'da';
   const ext = c.interface === 'EXT' ? `https://${c.id}.raw.icp0.io/?tokenid=${tid(c.id, n.token)}` : null;
   const media = n.media && !/\.(glb|mp4|webm|mov)(\?|$)/i.test(n.media) ? n.media : null;
   // Gleiche Reihenfolge wie im Frontend, zuletzt unser Worker-Rückfall (Streaming über zweiten Canister).
@@ -62,7 +71,8 @@ for (const id of [...new Set(ids)]) {
   const c = alle.find(x => x.id === id);
   if (!c) { console.log(id, 'unbekannt'); continue; }
   fertig.clear();
-  const nfts: any[] = await (await get(`${api}/collection/${id}/nfts?limit=50000`)).json();
+  const nfts: any[] | null = await get(`${api}/collection/${id}/nfts?limit=50000`).then(r => r.json()).catch(e => (console.log(id, 'Liste nicht ladbar:', String(e).slice(0, 80)), null));
+  if (!nfts) continue;
   const z: Record<string, number> = { da: 0, neu: 0, fehlt: 0 }, t0 = Date.now();
   for (let i = 0; i < nfts.length; i += PARALLEL) for (const s of await Promise.all(nfts.slice(i, i + PARALLEL).map(n => eins(c, n)))) z[s]++;
   console.log(`${c.name} (${id}): ${nfts.length} NFTs, neu ${z.neu}, schon da ${z.da}, ohne Bild ${z.fehlt}, ${((Date.now() - t0) / 1000).toFixed(0)} s`);

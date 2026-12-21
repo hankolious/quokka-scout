@@ -181,3 +181,10 @@ test('canisterZustand: leer, gestoppt, eingefroren, läuft', async () => {
   assert.equal(canisterZustand('IC0536', "Canister has no query method 'availableCycles'"), null);
   assert.equal(canisterZustand(undefined, ''), null);
 });
+
+test('canisterIds: Bild-Canister aus SVG und Adressen', async () => {
+  const { canisterIds } = await import('../src/lib.ts');
+  const svg = '<svg><image href="https://t4icb-3yaaa-aaaag-qaxtq-cai.raw.ic0.app/?index=78"/><image href="https://t4icb-3yaaa-aaaag-qaxtq-cai.raw.ic0.app/?index=2"/></svg>';
+  assert.deepEqual(canisterIds(svg, 'tskpj-aiaaa-aaaag-qaxsq-cai'), ['t4icb-3yaaa-aaaag-qaxtq-cai']);
+  assert.deepEqual(canisterIds('https://tskpj-aiaaa-aaaag-qaxsq-cai.raw.icp0.io/?tokenid=x', 'tskpj-aiaaa-aaaag-qaxsq-cai'), []);
+});

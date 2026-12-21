@@ -83,3 +83,6 @@ CREATE INDEX IF NOT EXISTS tg_alerts_chat ON tg_alerts (chat);
 CREATE TABLE IF NOT EXISTS tg_cursor (tab TEXT PRIMARY KEY, rid INTEGER NOT NULL);
 -- ICP/USD-Kurs (Coinbase, Ersatz Kraken), alle 5 Minuten vom Cron.
 CREATE TABLE IF NOT EXISTS rates (t INTEGER PRIMARY KEY, usd REAL NOT NULL);
+
+-- Weitere Canister einer Sammlung (Bilder, Ebenen), gefunden in Bildadressen und Bildinhalten. Zustand wie bei collections.
+CREATE TABLE IF NOT EXISTS canisters (cid TEXT NOT NULL, canister TEXT NOT NULL, status TEXT, cycles REAL, t INTEGER, PRIMARY KEY (cid, canister));

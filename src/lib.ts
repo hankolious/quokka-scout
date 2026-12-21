@@ -173,3 +173,8 @@ export function canisterZustand(code: string | null | undefined, msg = ''): 'lee
   if (code === 'IC0207' || /out of cycles|frozen/i.test(msg)) return 'eingefroren';
   return null;
 }
+
+// Canister-IDs in Bildadressen, SVG- oder HTML-Inhalt (z. B. <image href="https://t4icb-…-cai.raw.ic0.app/?index=78">), ohne die Sammlung selbst.
+export function canisterIds(text: string, ohne: string): string[] {
+  return [...new Set([...text.matchAll(/\b([a-z0-9]{5}-[a-z0-9]{5}-[a-z0-9]{5}-[a-z0-9]{5}-cai)\b/g)].map(m => m[1]))].filter(x => x !== ohne);
+}

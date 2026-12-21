@@ -150,13 +150,22 @@ async function sammlungsliste() {
       { label: 'Gelistet', key: 'listed', num: 1, html: r => num(r.listed) },
       { label: 'Marktwert', key: 'cap', num: 1, sort: r => r.floor * r.supply || null, html: r => icp(r.floor * r.supply || null), csv: r => r.floor && r.supply ? r.floor * r.supply / 1e8 : '' },
       { label: 'Stück', key: 'supply', num: 1, html: r => num(r.supply) },
-      { label: 'Cycles', key: 'cycles', num: 1, sort: r => r.status && r.status !== 'ok' ? -1 : r.cycles, html: cyclesText, csv: r => r.status && r.status !== 'ok' ? r.status : r.cycles == null ? '' : r.cycles / T_CYC },
+      { label: 'Cycles', key: 'cycles', num: 1, sort: r => r.status && r.status !== 'ok' ? -1 : r.cycles, html: r => cyclesText(r) + (r.bild_tot ? ` <span class="ab klein">${t('+{0} von {1} Bild-Canistern tot', r.bild_tot, r.bild_n)}</span>` : ''), csv: r => r.status && r.status !== 'ok' ? r.status : r.cycles == null ? '' : r.cycles / T_CYC },
       { label: 'Letzter Verkauf', key: 'last_sale', html: r => datum(r.last_sale) },
       { label: 'Canister', key: 'id', html: r => `<span class="mono">${r.id}</span>` },
     ],
   });
 }
 
+// Alle Canister einer Sammlung: der Sammlungs-Canister und die Bild-Canister, die der Wochenlauf in den Bildern gefunden hat.
+const zustandText = st => !st ? '–' : st === 'ok' ? `<span class="auf">${t('läuft')}</span>` : `<span class="ab">${t(st === 'gestoppt' ? 'Canister gestoppt' : 'Canister out of cycles')}</span>`;
+const canisterTabelle = c => {
+  const rows = [{ canister: c.id, rolle: 'Sammlung', status: c.status, cycles: c.cycles }, ...(c.canister ?? []).map(k => ({ ...k, rolle: 'Bilder' }))];
+  return `<details class="canister" ${rows.some(r => r.status && r.status !== 'ok') ? 'open' : ''}><summary>${t('Canister ({0})', rows.length)}${rows.some(r => r.status && r.status !== 'ok') ? ` · <span class="ab">${t('{0} out of cycles', rows.filter(r => r.status && r.status !== 'ok').length)}</span>` : ''}</summary>
+    <table><thead><tr><th>Canister</th><th>${t('Rolle')}</th><th>Status</th><th class="zahl-sp">Cycles</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td class="mono">${r.canister}</td><td>${t(r.rolle)}</td><td>${zustandText(r.status)}</td><td class="zahl-sp">${r.status === 'ok' ? cyclesText(r) : '–'}</td></tr>`).join('')}
+    </tbody></table>${c.canister?.length ? '' : `<p class="dim klein">${t('Bild-Canister werden einmal pro Woche gesucht und geprüft.')}</p>`}</details>`;
+};
 async function sammlung(id, reiter = 'uebersicht') {
   const c = await get('/collection/' + id);
   document.title = c.name + ' | Quokka Scout';
@@ -168,6 +177,7 @@ async function sammlung(id, reiter = 'uebersicht') {
         ['Halter', num(c.holders)], ['Gelistet', num(c.listed)], ['Stück', num(c.supply)], ['Erstverkäufe', num(c.primary?.n)],
         ['Erster Verkauf', datum(c.first_sale)], ['Letzter Verkauf', datum(c.last_sale)], ['Cycles', cyclesText(c)]].map(([k, v]) => `<div class="zahl"><span>${t(k)}</span><b>${v}</b></div>`).join('')}
     </div>
+    ${canisterTabelle(c)}
     <div class="reiter" role="tablist">${['uebersicht', 'halter', 'verkaeufe', 'listings', 'nfts', 'erstverkaeufe', 'snapshot'].map(r => `<button role="tab" aria-selected="${r === reiter}" data-r="${r}">${t({ uebersicht: 'Übersicht', halter: 'Halter', verkaeufe: 'Verkäufe', listings: 'Listings', nfts: 'NFTs', erstverkaeufe: 'Erstverkäufe', snapshot: 'Halter-Snapshot' }[r])}</button>`).join('')}</div>
     <div id="t"></div>`;
   app.querySelector('.reiter').onclick = e => { const r = e.target.dataset.r; if (r) location.hash = `#/c/${id}/${r}`; };

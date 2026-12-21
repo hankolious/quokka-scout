@@ -198,3 +198,7 @@ h2.mit-leiste .leiste { margin: 0 0 0 auto; font-size: 14px; font-weight: 400; l
 td .tot { display: inline-flex; width: 40px; height: 40px; vertical-align: middle; background: var(--panel-2); border-radius: 8px; margin-right: 8px; }
 td .tot b { display: none; }
 td .stapel .tot b { display: block; }
+/* Canister-Liste einer Sammlung */
+details.canister { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+details.canister summary { cursor: pointer; font-weight: 600; }
+details.canister table { margin-top: 10px; width: 100%; }
