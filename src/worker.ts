@@ -741,6 +741,13 @@ async function canisterRunde(env: Env) {
   return { geprueft: n, von: cols.length, bildCanister: bilder };
 }
 
+// Vorschaubild eines NFTs aus R2 (über die Archiv-Adresse geteilt oder je Token), für Telegram-Fotos.
+async function thumbObjekt(env: Env, cid: string, token: number) {
+  const m: any = await env.DB.prepare('SELECT coalesce(thumb, url) src FROM media WHERE cid=? AND token=?').bind(cid, token).first();
+  if (m?.src) { const o = await env.THUMBS?.get(`u/${await srcKey(m.src)}.webp`); if (o) return o; }
+  return (await env.THUMBS?.get(`${cid}/${token}.webp`)) ?? null;
+}
+
 // --- Telegram ---
 async function tg(env: Env, method: string, body: unknown) {
   const r = await fetch(`${env.TG_API ?? 'https://api.telegram.org'}/bot${env.TG_TOKEN}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -748,6 +755,20 @@ async function tg(env: Env, method: string, body: unknown) {
 }
 // thread: Thema in einer Gruppe mit Themen (Forum), sonst landet die Nachricht im allgemeinen Chat.
 const senden = (env: Env, chat: number, text: string, thread?: number | null) => tg(env, 'sendMessage', { chat_id: chat, text, disable_web_page_preview: true, ...(thread ? { message_thread_id: thread } : {}) });
+// Mit Bild: Vorschaubild als Foto, Text als Bildunterschrift (max. 1024 Zeichen). Ohne Bild oder bei Fehler nur Text.
+async function sendenMitBild(env: Env, chat: number, text: string, thread: number | null | undefined, cid?: string, token?: number | null) {
+  const o = cid && token != null ? await thumbObjekt(env, cid, token).catch(() => null) : null;
+  if (o && text.length <= 1024) {
+    const f = new FormData();
+    f.append('chat_id', String(chat)); f.append('caption', text);
+    if (thread) f.append('message_thread_id', String(thread));
+    f.append('photo', new Blob([await o.arrayBuffer()], { type: 'image/webp' }), 'nft.webp');
+    const r: any = await fetch(`${env.TG_API ?? 'https://api.telegram.org'}/bot${env.TG_TOKEN}/sendPhoto`, { method: 'POST', body: f }).then(x => x.json()).catch(() => null);
+    if (r?.ok) return r;
+    console.log('tg: Foto abgelehnt', r?.description);
+  }
+  return senden(env, chat, text, thread);
+}
 
 // Sammlung aus Canister-ID, Kurzname oder Name; bei mehreren Treffern die mit dem meisten Volumen.
 const sammlungFinden = (env: Env, x: string) => env.DB.prepare(`SELECT id, name FROM collections WHERE id=?1 OR lower(alias)=lower(?1) OR lower(name)=lower(?1)
@@ -763,7 +784,7 @@ async function testSenden(env: Env, chat: number, thread: number | null, lang: A
       await q1(`SELECT 'event' src, e.*, c.name FROM events e JOIN collections c ON c.id=e.cid WHERE e.kind='removed' ORDER BY e.t DESC LIMIT 1`)].filter(Boolean);
     const a: Alert = { id: 0, chat, kind: 'feed', cid: null, account: null, principal: null, max: null, lang, thread };
     await antwort('testKopf');
-    for (const r of rows) await senden(env, chat, nachricht(a, r as Item, env.SCOUT_URL ?? ''), thread);
+    for (const r of rows) await sendenMitBild(env, chat, nachricht(a, r as Item, env.SCOUT_URL ?? ''), thread, (r as any).cid, (r as any).token);
 }
 
 async function tgUpdate(env: Env, u: any) {
@@ -838,7 +859,7 @@ async function alarme(env: Env) {
   const alerts = (await db.prepare('SELECT * FROM tg_alerts').all<Alert>()).results;
   const hits = treffer(alerts, items);
   const scout = env.SCOUT_URL ?? '';
-  for (const h of hits.slice(0, 200)) await senden(env, h.alert.chat, nachricht(h.alert, h.item, scout), h.alert.thread);
+  for (const h of hits.slice(0, 200)) await sendenMitBild(env, h.alert.chat, nachricht(h.alert, h.item, scout), h.alert.thread, h.item.cid, h.item.token);
   return { neu: items.length, gesendet: Math.min(hits.length, 200) };
 }
 
