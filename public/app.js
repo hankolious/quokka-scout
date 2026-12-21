@@ -607,8 +607,13 @@ document.getElementById('suche').onsubmit = async e => {
   const v = document.getElementById('q').value.trim();
   if (!v) return;
   if (/^[0-9a-f]{64}$/i.test(v) || /^[a-z0-9]{5}(-[a-z0-9]{1,5})+$/.test(v) && !(await sammlungen()).some(c => c.id === v)) { location.hash = '#/w/' + v; return; }
+  // ICNaming-Name (hankolious.ic) zur Wallet. Ohne .ic erst Sammlungen, dann den Namen versuchen.
+  const name = async n => (await get('/name/' + encodeURIComponent(n)).catch(() => ({}))).principal;
+  if (/^[a-z0-9_-]+\.ic$/i.test(v)) { const p = await name(v); location.hash = p ? '#/w/' + p : '#/'; return; }
   const c = (await sammlungen()).find(c => c.id === v) ?? (await sammlungen()).find(c => c.name.toLowerCase().includes(v.toLowerCase()));
-  location.hash = c ? '#/c/' + c.id : '#/';
+  if (c) { location.hash = '#/c/' + c.id; return; }
+  const p = /^[a-z0-9_-]+$/i.test(v) ? await name(v) : null;
+  location.hash = p ? '#/w/' + p : '#/';
 };
 
 // Hell/Dunkel wie im Launchpad: Standard dunkel, Wahl bleibt in localStorage.

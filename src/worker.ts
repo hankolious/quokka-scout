@@ -244,6 +244,17 @@ export async function indexLedger(env: Env, id: string, maxBlocks = 20_000) {
 // ICNaming-Name (z. B. hankolious.ic) per Reverse-Lookup, wie nftGeek. Fehler heißt: kein Name.
 const icNamingIdl = ({ IDL }: any) => IDL.Service({ reverse_resolve_principal: IDL.Func([IDL.Principal],
   [IDL.Variant({ Ok: IDL.Opt(IDL.Text), Err: IDL.Record({ code: IDL.Nat32, message: IDL.Text }) })], ['query']) });
+// Vorwärts: Name (hankolious.ic) zum Principal, für die Suche. Kleinbuchstaben, sonst findet ICNaming nichts.
+const icNamingFwdIdl = ({ IDL }: any) => IDL.Service({ get_record_value: IDL.Func([IDL.Text],
+  [IDL.Variant({ Ok: IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text)), Err: IDL.Record({ code: IDL.Nat32, message: IDL.Text }) })], ['query']) });
+async function icNamingPrincipal(env: Env, name: string): Promise<string | null> {
+  try {
+    const agent = await agentFuer(env);
+    const r: any = await (Actor.createActor(icNamingFwdIdl, { agent, canisterId: 'fi3lu-jyaaa-aaaam-aafoa-cai' }) as any).get_record_value(name.toLowerCase());
+    const p = (r.Ok ?? []).find(([k]: [string]) => k === 'principal.icp')?.[1];
+    return p && isPrincipal(p) ? p : null;
+  } catch { return null; }
+}
 async function icNaming(env: Env, p: string): Promise<string | null> {
   try {
     const agent = await agentFuer(env);
@@ -579,6 +590,10 @@ async function api(req: Request, env: Env): Promise<Response> {
       x.per[r.cid] = r.n; x.total += r.n; x.principal ??= r.principal; m.set(r.account, x);
     }
     return json([...m.values()].sort((a, b) => b.total - a.total));
+  }
+  if (what === 'name' && id) {
+    const name = /\.ic$/i.test(id) ? id : id + '.ic';
+    return json({ name: name.toLowerCase(), principal: await icNamingPrincipal(env, name) });
   }
   if (what === 'wallet' && id) {
     // Principal oder Account-ID. Beim Principal auch die Account-ID des Standard-Subaccounts suchen.

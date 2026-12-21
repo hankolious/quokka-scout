@@ -15,7 +15,7 @@ const W = {
   'Die letzten 100 Verkäufe und Listing-Änderungen über alle Sammlungen, aktualisiert alle 30 Sekunden.': ['The latest 100 sales and listing changes across all collections, refreshed every 30 seconds.', 'Las últimas 100 ventas y cambios de listados de todas las colecciones, actualizado cada 30 segundos.'],
   'Markt': ['Market', 'Mercado'],
   'Sammlungen': ['Collections', 'Colecciones'],
-  'Sammlung, Principal oder Account-ID': ['Collection, principal or account ID', 'Colección, principal o ID de cuenta'],
+  'Sammlung, Principal, Account-ID oder .ic-Name': ['Collection, principal, account ID or .ic name', 'Colección, principal, ID de cuenta o nombre .ic'],
   'Hell oder dunkel': ['Light or dark', 'Claro u oscuro'],
   'Sprache': ['Language', 'Idioma'],
   'Daten: Sammlungs-Canister auf dem Internet Computer, Historie bis 19.12.2026 aus dem öffentlichen nftGeek-Abzug. Bilder kommen aus den Sammlungs-Canistern oder von der Adresse, die die Sammlung für ihre Bilder angibt (Asset-Canister, IPFS).': [
