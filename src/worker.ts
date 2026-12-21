@@ -3,7 +3,7 @@ import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
 import { decode } from './candid.ts';
 import { befehl, beschreibung, nachricht, sprache, tgText, treffer, type Alert, type Item, type Lang } from './telegram.ts';
-import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, canisterZustand, canisterIds, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
+import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, listingDiff, canisterZustand, canisterIds, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
 // TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
 type Env = { DB: D1Database; IC_HOST: string; BATCH: string; MARKT?: string; TG_TOKEN?: string; TG_SECRET?: string; TG_API?: string; SCOUT_URL?: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
@@ -362,16 +362,20 @@ export async function indexCollection(env: Env, cid: string, iface: string, nurM
   if (listings) {
     f = floor(listings, BigInt(now) * 1_000_000n);
     // Ereignisse gegen den letzten Stand. Beim ersten Lauf einer Sammlung gibt es keinen Vergleich.
-    const prev = (await env.DB.prepare('SELECT token, price, t FROM listings WHERE cid=?').bind(cid).all<any>()).results;
+    const prev = (await env.DB.prepare('SELECT token, price, seller, t FROM listings WHERE cid=?').bind(cid).all<any>()).results;
     if (prev.length) {
-      const since = Math.min(...prev.map(r => r.t));
+      // Zeit des letzten Laufs mit Listings (sellers ist sonst NULL). listings.t taugt nicht: Unverändertes behält seine alte Zeit.
+      const since = (await env.DB.prepare('SELECT t FROM stats_history WHERE cid=? AND sellers IS NOT NULL ORDER BY t DESC LIMIT 1').bind(cid).first<any>())?.t
+        ?? Math.max(...prev.map(r => r.t));
       const ev = listingEvents(new Map(prev.map(r => [r.token, r.price])), listings, new Set(sales.filter(x => x.t >= since).map(x => x.token)));
       const old = (await env.DB.prepare('SELECT floor FROM collections WHERE id=?').bind(cid).first<any>())?.floor;
       if (f !== null && old && Number(f) !== old) ev.push({ token: listings.find(l => l.price === f)!.token, kind: 'floor', price: Number(f), old } as any);
       sql.push(...inserts('INSERT INTO events (cid,token,t,kind,price,old)', ev.map(e => [cid, e.token, now, e.kind, e.price, e.old])));
     }
-    sql.push(`DELETE FROM listings WHERE cid='${cid}';`,
-      ...inserts('INSERT INTO listings (cid,token,price,price_usd,seller,t)', listings.map(l => [cid, l.token, Number(l.price), usd ? usdE4(Number(l.price), usd) : null, l.seller, now])));
+    // Nur Geändertes schreiben: alles löschen und neu schreiben waren 45 Mio. D1-Zeilen am Tag (50 Mio. im Monat sind im Plan).
+    const { neu, weg } = listingDiff(prev as any[], listings);
+    sql.push(...(weg.length ? [`DELETE FROM listings WHERE cid='${cid}' AND token IN (${weg.map(Number).join(',')});`] : []),
+      ...inserts('INSERT OR REPLACE INTO listings (cid,token,price,seller,t)', neu.map(l => [cid, l.token, Number(l.price), l.seller, now])));
     if (f !== null) sql.push(`INSERT OR REPLACE INTO floor_history (cid,t,o,h,l,c) VALUES ('${cid}',${now},${f},${f},${f},${f});`);
   }
   // Nur Verkäufe ab dem letzten bekannten (gleiche Zeit zur Sicherheit mit, Doppelte fängt OR IGNORE).
@@ -539,7 +543,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     if (sub === 'holders') return json(await all(
       'SELECT account, max(principal) principal, count(*) tokens FROM owners WHERE cid=? GROUP BY account ORDER BY tokens DESC LIMIT ? OFFSET ?', id, limit, offset));
     if (sub === 'sales') return json(await all('SELECT x.token,t,price,price_usd,buyer,seller,m.thumb,m.url media FROM sales x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=? ORDER BY t DESC LIMIT ? OFFSET ?', id, limit, offset));
-    if (sub === 'listings') return json(await all('SELECT x.token,price,price_usd,seller,m.thumb,m.url media FROM listings x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=? ORDER BY price LIMIT ? OFFSET ?', id, limit, offset));
+    if (sub === 'listings') return json(await all('SELECT x.token,price,round(price * (SELECT usd FROM rates ORDER BY t DESC LIMIT 1) / 1e4) price_usd,seller,m.thumb,m.url media FROM listings x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=? ORDER BY price LIMIT ? OFFSET ?', id, limit, offset));
     if (sub === 'snapshot') return json(await all('SELECT x.token,account,principal,m.thumb,m.url media FROM owners x LEFT JOIN media m ON m.cid=x.cid AND m.token=x.token WHERE x.cid=? ORDER BY x.token LIMIT ? OFFSET ?', id, limit, offset));
     if (sub === 'floor') return json((await all('SELECT t,c FROM floor_history WHERE cid=? ORDER BY t', id)).map((r: any) => [r.t, r.c]));
     if (sub === 'primary') return json(await all('SELECT t,price,price_usd,buyer,seller,tokens FROM primary_sales WHERE cid=? ORDER BY t DESC LIMIT ? OFFSET ?', id, limit, offset));

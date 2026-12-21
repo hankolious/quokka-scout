@@ -86,6 +86,16 @@ test('listingEvents: gelistet, Preis runter/rauf, zurückgezogen, verkauft', asy
     ['1:down:400:500', '2:up:350:300', '4:removed:null:200', '9:listed:50:null']);
 });
 
+test('listingDiff: nur neue, geänderte und verschwundene Listings', async () => {
+  const { listingDiff } = await import('../src/lib.ts');
+  const l = (token: number, price: bigint, seller = 'a') => ({ token, price, seller, locked: null });
+  const alt = [1, 2, 3, 4].map(token => ({ token, price: 100, seller: 'a' }));
+  const d = listingDiff(alt, [l(1, 100n), l(2, 90n), l(3, 100n, 'b'), l(5, 100n)]);
+  assert.deepEqual(d.neu.map(x => x.token), [2, 3, 5]);
+  assert.deepEqual(d.weg, [4]);
+  assert.deepEqual(listingDiff(alt, alt.map(x => l(x.token, 100n))), { neu: [], weg: [] });
+});
+
 test('feedRows: nftGeek-Feed in events', async () => {
   const { feedRows } = await import('../import.ts');
   const c = 'skjpp-haaaa-aaaae-qac7q-cai';

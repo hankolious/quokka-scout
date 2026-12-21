@@ -157,6 +157,13 @@ export function listingEvents(before: Map<number, number>, after: Listing[], sol
   return ev;
 }
 
+// Listings gegen den gespeicherten Stand: neu oder geändert (Preis, Verkäufer) und verschwunden.
+export function listingDiff(before: { token: number; price: number; seller: string | null }[], after: Listing[]) {
+  const alt = new Map(before.map(r => [r.token, r])), jetzt = new Set(after.map(l => l.token));
+  return { neu: after.filter(l => { const a = alt.get(l.token); return !a || a.price !== Number(l.price) || a.seller !== l.seller; }),
+    weg: before.filter(r => !jetzt.has(r.token)).map(r => r.token) };
+}
+
 // ICP/USD aus Coinbase ({data:{amount}}) oder Kraken ({result:{ICPUSD:{c:[last]}}}). Unplausibles gibt null.
 export function kursAus(j: any): number | null {
   const v = Number(j?.data?.amount ?? Object.values(j?.result ?? {})[0]?.['c']?.[0]);
