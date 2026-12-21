@@ -378,7 +378,7 @@ function balken(el, pts, i, label, fmt) {
 
 let bereich = '24h';
 async function startseite() {
-  document.title = t('Markt') + ' | Quokka Scout';
+  document.title = 'Quokka Scout: ICP NFT Index with Telegram Alerts';
   const [m, daily, feed] = await Promise.all([get('/market?range=' + bereich), get('/daily'), get('/live?limit=10')]);
   const B = { '24h': t('24 Stunden'), '7d': t('7 Tage'), '30d': t('30 Tage'), all: t('Allzeit') };
   app.innerHTML = `<h1>${t('NFT-Markt auf ICP')}</h1>

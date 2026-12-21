@@ -392,7 +392,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     if (id === 'ledgers') return json(await probeLedgers(env));
     // Bot einrichten: Webhook auf SCOUT_URL/api/telegram mit Geheimnis, Befehlsliste.
     if (id === 'telegram') return json({
-      webhook: await tg(env, 'setWebhook', { url: `${env.SCOUT_URL}/api/telegram`, secret_token: env.TG_SECRET, allowed_updates: ['message'] }),
+      webhook: await tg(env, 'setWebhook', { url: `${env.SCOUT_URL}/api/telegram`, secret_token: env.TG_SECRET, allowed_updates: ['message', 'my_chat_member'] }),
       commands: await tg(env, 'setMyCommands', { commands: Object.entries({ floor: 'Notify when a collection floor drops', listing: 'Notify on new listings up to a price', wallet: 'Notify on wallet buys, sales, transfers', feed: 'Every sale and listing of a collection (or all)', test: 'Send the latest sale, listing, removal',
         list: 'Show your notifications', del: 'Delete one notification', stop: 'Delete all notifications', help: 'How it works' }).map(([command, description]) => ({ command, description })) }),
       befehleDe: await tg(env, 'setMyCommands', { language_code: 'de', commands: Object.entries({ floor: 'Notification, wenn der Floor fällt', listing: 'Notification bei neuen Listings bis Preis', wallet: 'Notification bei Käufen, Verkäufen, Transfers einer Wallet', feed: 'Jeder Verkauf und jedes Listing einer Sammlung (oder all)', test: 'Letzten Verkauf, Listing, Rückzug schicken',
@@ -663,7 +663,15 @@ const sammlungFinden = (env: Env, x: string) => env.DB.prepare(`SELECT id, name 
   OR name LIKE '%' || ?1 || '%' ORDER BY (id=?1 OR lower(alias)=lower(?1) OR lower(name)=lower(?1)) DESC, volume DESC NULLS LAST LIMIT 1`).bind(x).first<any>();
 
 async function tgUpdate(env: Env, u: any) {
+  // Bot neu in einer Gruppe: kurz sagen, wie man den Feed in ein Thema holt (sonst merkt niemand, dass er da ist).
+  const cm = u.my_chat_member;
+  if (cm && ['group', 'supergroup'].includes(cm.chat?.type) && ['member', 'administrator'].includes(cm.new_chat_member?.status)
+    && !['member', 'administrator'].includes(cm.old_chat_member?.status)) {
+    console.log('tg: in Gruppe aufgenommen', cm.chat.id, cm.chat.title);
+    return senden(env, cm.chat.id, tgText('willkommen', sprache(cm.from?.language_code)));
+  }
   const m = u.message;
+  if (m?.chat?.id) console.log('tg: Nachricht', m.chat.type, m.chat.id, m.is_topic_message ? m.message_thread_id : '-', (m.text ?? '').slice(0, 40));
   if (!m?.text || !m.chat?.id) return;
   const chat = m.chat.id as number, lang = sprache(m.from?.language_code), thread = m.is_topic_message ? m.message_thread_id as number : null;
   const { cmd, name, preis, arg } = befehl(m.text);
