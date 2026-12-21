@@ -6,7 +6,9 @@
   "assets": { "directory": "public", "run_worker_first": ["/api/*"] },
   // Jede Minute: Kurs, Ledger, Listings der aktiven Sammlungen, dann die am längsten nicht indexierten, dann Telegram.
   "triggers": { "crons": ["* * * * *"] },
-  "vars": { "IC_HOST": "https://icp-api.io", "BATCH": "10", "SCOUT_URL": "https://quokka-scout.hankolious.workers.dev" },
+  "vars": { "IC_HOST": "https://icp-api.io", "BATCH": "10", "SCOUT_URL": "https://scout.quokka-hub.com" },
+  "routes": [{ "pattern": "scout.quokka-hub.com", "custom_domain": true }],
+  "workers_dev": true,
   // Logs mit CPU-Zeit je Aufruf (Dashboard und wrangler tail).
   "observability": { "enabled": true },
   // D1 „scout“ auf Hanks Konto, angelegt 20.12.2026.
