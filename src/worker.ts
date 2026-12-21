@@ -685,7 +685,14 @@ async function cron(env: Env) {
   for (let i = 0; i < markt.length; i += 5) await Promise.all(markt.slice(i, i + 5).map(async c => {
     out['markt:' + c.id] = await indexCollection(env, c.id, 'EXT', true).catch(e => ({ error: String(e).slice(0, 200) }));
   }));
-  for (const c of results) { out[c.id] = await indexCollection(env, c.id, c.interface).catch(e => ({ error: String(e).slice(0, 200) })); console.log(c.id, JSON.stringify(out[c.id])); }
+  for (const c of results) {
+    out[c.id] = await indexCollection(env, c.id, c.interface).catch(async e => {
+      // Auch Fehlschläge hinten anstellen, sonst belegen kaputte Sammlungen jede Runde alle Plätze.
+      await env.DB.prepare('UPDATE collections SET indexed_at=? WHERE id=?').bind(now, c.id).run();
+      return { error: String(e).slice(0, 200) };
+    });
+    console.log(c.id, JSON.stringify(out[c.id]));
+  }
   out.zustand = await canisterRunde(env).catch(e => ({ error: String(e).slice(0, 200) }));
   out.alarme = await alarme(env).catch(e => ({ error: String(e).slice(0, 200) }));
   return out;
