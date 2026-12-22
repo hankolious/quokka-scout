@@ -426,8 +426,8 @@ async function api(req: Request, env: Env): Promise<Response> {
       webhook: await tg(env, 'setWebhook', { url: `${env.SCOUT_URL}/api/telegram`, secret_token: env.TG_SECRET, allowed_updates: ['message', 'my_chat_member'] }),
       commands: await tg(env, 'setMyCommands', { commands: Object.entries({ floor: 'Notify when a collection floor drops', listing: 'Notify on new listings up to a price', wallet: 'Notify on wallet buys, sales, transfers', feed: 'Every sale and listing of a collection (or all)', test: 'Send the latest sale, listing, removal',
         list: 'Show your notifications', del: 'Delete one notification', stop: 'Delete all notifications', help: 'How it works' }).map(([command, description]) => ({ command, description })) }),
-      befehleDe: await tg(env, 'setMyCommands', { language_code: 'de', commands: Object.entries({ floor: 'Notification, wenn der Floor fällt', listing: 'Notification bei neuen Listings bis Preis', wallet: 'Notification bei Käufen, Verkäufen, Transfers einer Wallet', feed: 'Jeder Verkauf und jedes Listing einer Sammlung (oder all)', test: 'Letzten Verkauf, Listing, Rückzug schicken',
-        list: 'Deine Notifications', del: 'Eine Notification löschen', stop: 'Alle Notifications löschen', help: 'So funktioniert es' }).map(([command, description]) => ({ command, description })) }),
+      // Alles Englisch: die frühere deutsche Befehlsliste entfernen, Telegram zeigt dann die allgemeine.
+      befehleDe: await tg(env, 'deleteMyCommands', { language_code: 'de' }),
     });
     // Test in einen bekannten Chat schicken (chat, optional thread), z. B. nachdem der Bot in eine Gruppe kam.
     if (id === 'telegram-test') { const c = Number(url.searchParams.get('chat')), th = Number(url.searchParams.get('thread')) || null;
