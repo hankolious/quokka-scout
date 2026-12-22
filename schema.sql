@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS sales (
 CREATE INDEX IF NOT EXISTS sales_t ON sales (cid, t);
 CREATE INDEX IF NOT EXISTS sales_buyer ON sales (buyer);
 CREATE INDEX IF NOT EXISTS sales_seller ON sales (seller);
+CREATE INDEX IF NOT EXISTS listings_seller ON listings (seller);
+CREATE INDEX IF NOT EXISTS primary_sales_buyer ON primary_sales (buyer);
 -- Erstverkäufe (Launchpad), oft mehrere Token je Kauf.
 CREATE TABLE IF NOT EXISTS primary_sales (
   cid TEXT NOT NULL, t INTEGER NOT NULL, price INTEGER, price_usd INTEGER, buyer TEXT, seller TEXT, tokens TEXT
