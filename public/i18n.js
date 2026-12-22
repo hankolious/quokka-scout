@@ -128,6 +128,8 @@ const W = {
   'Zum Portfolio': ['Add to portfolio', 'Añadir al portfolio'],
   'Merken als': ['Save as', 'Guardar como'],
   'Umbenennen': ['Rename', 'Renombrar'],
+  'ohne Name': ['no name', 'sin nombre'],
+  'Noch keine Wallet. Principal oder Account-ID eintragen, optional mit Namen.': ['No wallet yet. Enter a principal or account ID, optionally with a name.', 'Aún no hay wallets. Introduce un principal o ID de cuenta, opcionalmente con un nombre.'],
   'Name, z. B. hank': ['Name, e.g. hank', 'Nombre, p. ej. hank'],
   'Nur Buchstaben, Ziffern, - und _ (2 bis 24 Zeichen)': ['Letters, digits, - and _ only (2 to 24 characters)', 'Solo letras, cifras, - y _ (2 a 24 caracteres)'],
   'Dieser Name ist schon vergeben': ['This name is already taken', 'Este nombre ya está en uso'],

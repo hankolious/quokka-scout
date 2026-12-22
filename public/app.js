@@ -532,11 +532,22 @@ async function portfolioseite() {
   document.title = 'Portfolio | Quokka Scout';
   const ws = meine();
   app.innerHTML = `<h1>Portfolio</h1><p class="dim">${t('Mehrere Wallets zusammen. Die Liste bleibt nur in diesem Browser.')}</p>
-    <form class="leiste" id="add"><input id="neu" placeholder="${t('Principal oder Account-ID')}"><button>${t('Hinzufügen')}</button></form>
-    <p>${ws.map(w => `<span class="pille"><a href="#/w/${esc(w)}">${esc(nameZu(w) ?? kurz(w))}</a> <a href="#" data-weg="${esc(w)}" aria-label="${t('Entfernen')}">×</a></span>`).join(' ')}</p><div id="inhalt"></div>`;
-  app.querySelector('#add').onsubmit = e => { e.preventDefault(); const v = app.querySelector('#neu').value.trim();
-    if (v && !ws.includes(v)) { localStorage.setItem('wallets', JSON.stringify([...ws, v])); route(); } };
-  app.querySelectorAll('[data-weg]').forEach(a => a.onclick = e => { e.preventDefault(); localStorage.setItem('wallets', JSON.stringify(ws.filter(w => w !== a.dataset.weg))); route(); });
+    <h2>Wallets</h2>
+    <form class="leiste" id="add"><input id="neuname" placeholder="${t('Name, z. B. hank')}" maxlength="24" autocomplete="off"><input id="neu" placeholder="${t('Principal oder Account-ID')}" autocomplete="off"><button>${t('Hinzufügen')}</button></form>
+    <ul class="liste" id="wallets">${ws.map(w => `<li><a href="#/w/${esc(w)}"><b>${esc(nameZu(w) ?? t('ohne Name'))}</b></a> <span class="mono dim">${esc(kurz(w))}</span> <button class="klein" data-umb="${esc(w)}">${t('Umbenennen')}</button> <button class="klein" data-weg="${esc(w)}">${t('Entfernen')}</button></li>`).join('') || `<li class="dim">${t('Noch keine Wallet. Principal oder Account-ID eintragen, optional mit Namen.')}</li>`}</ul>
+    <div id="inhalt"></div>`;
+  const namenOk = n => { if (!/^[a-z0-9_-]{2,24}$/.test(n)) { alert(t('Nur Buchstaben, Ziffern, - und _ (2 bis 24 Zeichen)')); return false; } return true; };
+  app.querySelector('#add').onsubmit = e => { e.preventDefault();
+    const v = app.querySelector('#neu').value.trim(), n = app.querySelector('#neuname').value.trim().toLowerCase();
+    if (!v) return;
+    if (n && (!namenOk(n) || (namen()[n] && namen()[n] !== v))) return alert(t('Dieser Name ist schon vergeben'));
+    if (!ws.includes(v)) localStorage.setItem('wallets', JSON.stringify([...ws, v]));
+    if (n) namenAendern(v, n);
+    route(); };
+  app.querySelectorAll('[data-weg]').forEach(a => a.onclick = () => { const w = a.dataset.weg; localStorage.setItem('wallets', JSON.stringify(ws.filter(x => x !== w))); namenAendern(w, null); route(); });
+  app.querySelectorAll('[data-umb]').forEach(a => a.onclick = () => { const w = a.dataset.umb, n = (prompt(t('Name, z. B. hank'), nameZu(w) ?? '') ?? '').trim().toLowerCase();
+    if (!n) return; if (!namenOk(n)) return; if (namen()[n] && namen()[n] !== w) return alert(t('Dieser Name ist schon vergeben'));
+    namenAendern(w, n); route(); });
   if (!ws.length) return;
   const list = await Promise.all(ws.map(w => get('/wallet/' + encodeURIComponent(w))));
   const tokens = list.flatMap(w => w.tokens), wert = tokens.reduce((s, x) => s + (x.floor ?? 0), 0);
