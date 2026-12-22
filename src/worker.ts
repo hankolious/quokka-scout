@@ -664,11 +664,17 @@ export default {
   // Wallet-Antworten 60 s im Cache des Standorts: wiederholte Aufrufe lesen die Datenbank nicht neu.
   fetch: async (req: Request, env: Env, ctx: ExecutionContext) => {
     const cacheln = req.method === 'GET' && new URL(req.url).pathname.startsWith('/api/wallet/');
-    if (cacheln && (await caches.default.match(req))) return (await caches.default.match(req))!;
+    const hit = cacheln ? await caches.default.match(req) : undefined;
+    if (hit) {
+      // Treffer neu beschriften: die Zone setzt sonst ihre Browser-TTL (4 h) darüber.
+      const r = new Response(hit.body, hit);
+      r.headers.set('cache-control', hit.headers.get('cache-control') ?? 'public, max-age=60');
+      return r;
+    }
     const res = await api(req, env).catch(e => json({ error: String(e) }, 500));
     if (!cacheln || res.status !== 200) return res;
     const kopie = new Response(res.body, res);
-    kopie.headers.set('cache-control', 'public, max-age=60');
+    if (!/max-age=/.test(kopie.headers.get('cache-control') ?? '')) kopie.headers.set('cache-control', 'public, max-age=60');
     ctx.waitUntil(caches.default.put(req, kopie.clone()));
     return kopie;
   },
