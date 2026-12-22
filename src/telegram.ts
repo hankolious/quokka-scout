@@ -10,7 +10,8 @@ export type Item = {
   kind?: string; price?: number | null; old?: number | null; buyer?: string | null; seller?: string | null; from_acc?: string | null; to_acc?: string | null;
 };
 type Lang = 'de' | 'en' | 'es';
-export const sprache = (code?: string): Lang => (code?.startsWith('de') ? 'de' : code?.startsWith('es') ? 'es' : 'en');
+// Der Bot schreibt immer Englisch (Hank, 22.12.2026), egal welche Sprache der Absender in Telegram hat.
+export const sprache = (_code?: string): Lang => 'en';
 const icp = (e8s: number) => (e8s / 1e8).toLocaleString('en-US', { maximumFractionDigits: e8s >= 1e10 ? 0 : 2 });
 const kurz = (s: string) => (s.length > 16 ? `${s.slice(0, 7)}…${s.slice(-5)}` : s);
 

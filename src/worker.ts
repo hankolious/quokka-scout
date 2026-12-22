@@ -431,7 +431,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     });
     // Test in einen bekannten Chat schicken (chat, optional thread), z. B. nachdem der Bot in eine Gruppe kam.
     if (id === 'telegram-test') { const c = Number(url.searchParams.get('chat')), th = Number(url.searchParams.get('thread')) || null;
-      await testSenden(env, c, th, (url.searchParams.get('lang') as Alert['lang']) ?? 'de'); return json({ ok: true, chat: c, thread: th }); }
+      await testSenden(env, c, th, (url.searchParams.get('lang') as Alert['lang']) ?? 'en'); return json({ ok: true, chat: c, thread: th }); }
     if (id === 'telegram-info') return json({ webhook: await tg(env, 'getWebhookInfo', {}), bot: (await tg(env, 'getMe', {})).result?.username });
     if (id === 'alarme') return json(await alarme(env));
     if (id === 'thumb') {
