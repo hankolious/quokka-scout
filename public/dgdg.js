@@ -1,3 +1,4 @@
+import { nr } from './nummer.js';
 // Sammlungen auf dem Marktplatz DGDG (dgdg.app), Canister -> Kurzname. Abgelesen von dgdg.app am 20.12.2026 (41 Sammlungen).
 // Frontend und Worker (Telegram-Alarme) lesen dieselbe Liste.
 export const DGDG = {
@@ -45,4 +46,7 @@ export const DGDG = {
 "6pv4j-hqaaa-aaaag-qbhka-cai": "sns1ld",
 "jjeno-oyaaa-aaaak-aanua-cai": "whiskers"
 };
-export const dgdgLink = cid => DGDG[cid] ? `https://dgdg.app/nfts/collections/${DGDG[cid]}` : null;
+// Mit Token: DGDG-Filter auf genau diese Nummer (zeigt das NFT in der Sammlung).
+export const dgdgLink = (cid, token) => DGDG[cid]
+  ? `https://dgdg.app/nfts/collections/${DGDG[cid]}` + (token == null ? '' : `?selectBy=all&minMintNumber=${nr(cid, token)}&maxMintNumber=${nr(cid, token)}`)
+  : null;

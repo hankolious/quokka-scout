@@ -93,7 +93,7 @@ export function nachricht(a: Alert, it: Item, scout: string) {
   else if (a.kind === 'listing') kopf = it.kind === 'down' ? tx('gesenkt', l, nft, icp(it.price!), icp(it.old!)) : tx('gelistet', l, nft, icp(it.price!));
   else if (it.src === 'sale') kopf = tx(it.buyer === a.account || it.buyer === a.principal ? 'gekauft' : 'verkauft', l, w, nft, icp(it.price!));
   else kopf = tx(it.to_acc === a.account ? 'rein' : 'raus', l, w, nft);
-  const kauf = dgdgLink(it.cid);
+  const kauf = dgdgLink(it.cid, it.token);
   const links = [kauf && `${tx('kaufen', l)}: ${kauf}`, `${tx('ansehen', l)}: ${scout}/#/${it.token == null ? `c/${it.cid}` : `t/${it.cid}/${it.token}`}`];
   return [kopf, ...links.filter(Boolean)].join('\n');
 }

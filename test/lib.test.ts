@@ -130,7 +130,7 @@ test('Telegram: Befehl, Treffer, Nachricht mit DGDG-Link', async () => {
   const h = treffer(A, I);
   assert.deepEqual(h.map(x => `${x.alert.id}:${x.item.token}`), ['1:4905', '2:3571', '3:5']);
   const m = nachricht(h[0].alert, h[0].item, 'https://scout.test');
-  assert.equal(m, '📉 Floor runter: Motoko Ghosts #4906 jetzt 1,150 ICP (vorher 1,600)\nKaufen auf DGDG: https://dgdg.app/nfts/collections/motokos\nAuf Scout ansehen: https://scout.test/#/t/oeee4-qaaaa-aaaak-qaaeq-cai/4905');
+  assert.equal(m, '📉 Floor runter: Motoko Ghosts #4906 jetzt 1,150 ICP (vorher 1,600)\nKaufen auf DGDG: https://dgdg.app/nfts/collections/motokos?selectBy=all&minMintNumber=4906&maxMintNumber=4906\nAuf Scout ansehen: https://scout.test/#/t/oeee4-qaaaa-aaaak-qaaeq-cai/4905');
   assert.match(nachricht(h[2].alert, h[2].item, ''), /^👛 p-1 compró Motoko Ghosts #6 por 1 ICP/);
 });
 

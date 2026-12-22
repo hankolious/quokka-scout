@@ -348,7 +348,7 @@ async function nft(cid, token) {
   document.title = `${c.name} #${nr(c.id, token)} | Quokka Scout`;
   const owner = d.owner?.principal ?? d.owner?.account;
   app.innerHTML = `<div class="nft"><div class="gross">${pic(c, Number(token), d, `${c.name} #${nr(c.id, token)}`, true)}</div>
-    <div><p><a href="#/c/${c.id}">${esc(c.name)}</a></p><h1>#${nr(c.id, token)}</h1>${handeln(c.id)}
+    <div><p><a href="#/c/${c.id}">${esc(c.name)}</a></p><h1>#${nr(c.id, token)}</h1>${handeln(c.id, false, token)}
       ${zahlen([['Besitzer', owner ? wallet(owner) : '–'], ['Gelistet für', d.listing ? icp(d.listing.price) + ' ICP' + dollar(d.listing.price) : t('nicht gelistet')],
         ['Floor der Sammlung', icp(c.floor) + ' ICP' + dollar(c.floor)], ['Letzter Verkauf', d.history[0] ? icp(d.history[0].price) + ' ICP' : '–'], ['Verkäufe', num(d.history.length)]])}
       ${c.interface === 'EXT' ? `<p class="dim mono">${t('Token-ID {0}', tid(c.id, Number(token)))}</p>` : ''}
@@ -377,7 +377,7 @@ const was = r => r.kind === 'sold' ? `<span class="auf">●</span> ${t('Verkauft
   : r.kind === 'removed' ? `<span class="dim">✕</span> ${t('Listing zurückgezogen')}`
   : `<span class="${r.price < r.old ? 'ab' : 'auf'}">${r.price < r.old ? '↓' : '↑'}</span> ${t(r.price < r.old ? 'Floor runter! Neuer Floor: {0} ICP' : 'Floor rauf! Neuer Floor: {0} ICP', icp(r.price))} ${prozent(r.price, r.old)}`;
 const ereignis = r => `<li data-t="${r.t}"><a href="#/t/${r.cid}/${r.token}">${pic({ id: r.cid, interface: r.interface }, r.token, r)}</a>
-  <div><span class="dim">${Date.now() - r.t < 864e5 ? uhr(r.t) : zeit(r.t)}</span> <a href="#/c/${r.cid}">${esc(r.name)}</a> #${nr(r.cid, r.token)}<br>${was(r)}</div>${handeln(r.cid, true)}</li>`;
+  <div><span class="dim">${Date.now() - r.t < 864e5 ? uhr(r.t) : zeit(r.t)}</span> <a href="#/c/${r.cid}">${esc(r.name)}</a> #${nr(r.cid, r.token)}<br>${was(r)}</div>${handeln(r.cid, true, r.token)}</li>`;
 // Läuft nur, solange die Seite offen ist, die das Element enthält.
 // Neue Einträge oben einfügen statt alles neu zu zeichnen, so laden die vorhandenen Bilder nicht nochmal. max kürzt die Liste.
 function liveNeu(el, url, filter = () => true, max = 0) {
