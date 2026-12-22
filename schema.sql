@@ -16,12 +16,11 @@ CREATE TABLE IF NOT EXISTS sales (
 CREATE INDEX IF NOT EXISTS sales_t ON sales (cid, t);
 CREATE INDEX IF NOT EXISTS sales_buyer ON sales (buyer);
 CREATE INDEX IF NOT EXISTS sales_seller ON sales (seller);
-CREATE INDEX IF NOT EXISTS listings_seller ON listings (seller);
-CREATE INDEX IF NOT EXISTS primary_sales_buyer ON primary_sales (buyer);
 -- Erstverkäufe (Launchpad), oft mehrere Token je Kauf.
 CREATE TABLE IF NOT EXISTS primary_sales (
   cid TEXT NOT NULL, t INTEGER NOT NULL, price INTEGER, price_usd INTEGER, buyer TEXT, seller TEXT, tokens TEXT
 );
+CREATE INDEX IF NOT EXISTS primary_sales_buyer ON primary_sales (buyer);
 CREATE INDEX IF NOT EXISTS primary_cid ON primary_sales (cid);
 -- Aktueller Besitzer je Token. account = Account-ID (hex) bei EXT, Principal bei ICRC-7.
 CREATE TABLE IF NOT EXISTS owners (
@@ -34,6 +33,7 @@ CREATE TABLE IF NOT EXISTS listings (
   cid TEXT NOT NULL, token INTEGER NOT NULL, price INTEGER NOT NULL, price_usd INTEGER, seller TEXT, t INTEGER,
   PRIMARY KEY (cid, token)
 );
+CREATE INDEX IF NOT EXISTS listings_seller ON listings (seller);
 -- Floor-Verlauf (Kerzen aus dem Archiv, Punkte vom Indexer mit o=h=l=c).
 CREATE TABLE IF NOT EXISTS floor_history (
   cid TEXT NOT NULL, t INTEGER NOT NULL, o INTEGER, h INTEGER, l INTEGER, c INTEGER,
@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS token_daily (id TEXT NOT NULL, day INTEGER NOT NULL, 
 CREATE TABLE IF NOT EXISTS events (cid TEXT NOT NULL, token INTEGER, t INTEGER NOT NULL, kind TEXT NOT NULL, price INTEGER, old INTEGER);
 CREATE INDEX IF NOT EXISTS events_t ON events (t);
 CREATE UNIQUE INDEX IF NOT EXISTS events_u ON events (cid, token, t, kind);
+CREATE TABLE IF NOT EXISTS budget (day TEXT PRIMARY KEY, rows INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS market_scan (cid TEXT PRIMARY KEY, t INTEGER);
 -- Telegram-Alarme je Chat und wie weit die neuen Einträge schon abgeglichen sind (rowid je Tabelle).
 CREATE TABLE IF NOT EXISTS tg_alerts (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, kind TEXT NOT NULL, cid TEXT, account TEXT, principal TEXT, max INTEGER, lang TEXT, created INTEGER, thread INTEGER);

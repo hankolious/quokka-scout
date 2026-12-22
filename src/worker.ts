@@ -3,7 +3,7 @@ import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
 import { decode } from './candid.ts';
 import { befehl, beschreibung, nachricht, sprache, tgText, treffer, type Alert, type Item, type Lang } from './telegram.ts';
-import { accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, listingDiff, canisterZustand, canisterIds, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
+import { budgetOffen, accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, listingDiff, canisterZustand, canisterIds, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
 // TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
 type Env = { DB: D1Database; IC_HOST: string; BATCH: string; MARKT?: string; TG_TOKEN?: string; TG_SECRET?: string; TG_API?: string; SCOUT_URL?: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
@@ -252,9 +252,9 @@ export async function indexLedger(env: Env, id: string, maxBlocks = 20_000) {
   sql.push(...tokenDaily(rows, l.decimals).map(d => `INSERT INTO token_daily (id,day,tx,volume) VALUES (${q(id)},${d.day},${d.tx},${d.volume})
     ON CONFLICT (id,day) DO UPDATE SET tx=tx+excluded.tx, volume=volume+excluded.volume;`));
   sql.push(`INSERT OR REPLACE INTO ledger_scan (id,next,full,t) VALUES (${q(id)},${Number(next)},${full},${Date.now()});`);
-  await env.DB.batch(sql.map(x => env.DB.prepare(x)));
+  const res = await env.DB.batch(sql.map(x => env.DB.prepare(x)));
   if (lost) console.log(id, 'Blöcke im Archiv nicht lesbar:', String(lost));
-  return { full: !!full, from: Number(start), to: Number(next), rows: rows.length, lost: Number(lost) };
+  return { full: !!full, from: Number(start), to: Number(next), rows: rows.length, lost: Number(lost), written: res.reduce((n, r) => n + (r.meta.rows_written ?? 0), 0) };
 }
 
 // ICNaming-Name (z. B. hankolious.ic) per Reverse-Lookup, wie nftGeek. Fehler heißt: kein Name.
@@ -396,9 +396,10 @@ export async function indexCollection(env: Env, cid: string, iface: string, nurM
     ${listings ? new Set(listings.map(l => l.seller)).size : 'NULL'}, floor FROM collections WHERE id='${cid}';`);
   // cid ist oben als Principal geprüft, deshalb direkt im SQL.
   const res = await env.DB.batch(sql.map(s => env.DB.prepare(s)));
+  const written = res.reduce((n, r) => n + (r.meta.rows_written ?? 0), 0);
   const newSales = sales.length ? res.filter((_, i) => sql[i].startsWith('INSERT OR IGNORE INTO sales')).reduce((n, r) => n + (r.meta.changes ?? 0), 0) : 0;
   const transfers = res.filter((_, i) => sql[i].startsWith('INSERT OR IGNORE INTO transfers')).reduce((n, r) => n + (r.meta.changes ?? 0), 0);
-  return { owners: owners?.length ?? null, listings: listings?.length ?? null, floor: f?.toString() ?? null, sales: sales.length, newSales, transfers };
+  return { owners: owners?.length ?? null, listings: listings?.length ?? null, floor: f?.toString() ?? null, sales: sales.length, newSales, transfers, written };
 }
 
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' } });
@@ -660,7 +661,17 @@ async function api(req: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  fetch: (req: Request, env: Env) => api(req, env).catch(e => json({ error: String(e) }, 500)),
+  // Wallet-Antworten 60 s im Cache des Standorts: wiederholte Aufrufe lesen die Datenbank nicht neu.
+  fetch: async (req: Request, env: Env, ctx: ExecutionContext) => {
+    const cacheln = req.method === 'GET' && new URL(req.url).pathname.startsWith('/api/wallet/');
+    if (cacheln && (await caches.default.match(req))) return (await caches.default.match(req))!;
+    const res = await api(req, env).catch(e => json({ error: String(e) }, 500));
+    if (!cacheln || res.status !== 200) return res;
+    const kopie = new Response(res.body, res);
+    kopie.headers.set('cache-control', 'public, max-age=60');
+    ctx.waitUntil(caches.default.put(req, kopie.clone()));
+    return kopie;
+  },
   // ponytail: feste Charge je Lauf, nach Fälligkeit. Zuerst Sammlungen ganz ohne Besitzerdaten, dann aktive (Verkauf in den
   // letzten 30 Tagen) jede Stunde, ruhende einmal am Tag. Reicht die Charge nicht, BATCH oder Takt erhöhen.
   scheduled: (_: ScheduledController, env: Env) => cron(env),
@@ -668,6 +679,10 @@ export default {
 
 async function cron(env: Env) {
   const now = Date.now();
+  // Schreibbremse: über dem Tageslimit schreibt der Lauf nichts mehr, bis der Tag um ist.
+  const heute = new Date(now).toISOString().slice(0, 10);
+  const verbraucht = (await env.DB.prepare('SELECT rows FROM budget WHERE day=?').bind(heute).first<any>())?.rows ?? 0;
+  const frei = budgetOffen(verbraucht, 1_500_000);
   const { results } = await env.DB.prepare(`SELECT id, interface FROM collections c WHERE interface IN ('EXT','ICRC7')
     AND (indexed_at IS NULL OR indexed_at + CASE WHEN last_sale > ?1 - 30 * 864e5 THEN 36e5 ELSE 864e5 END < ?1)
     ORDER BY (indexed_at IS NULL AND NOT EXISTS (SELECT 1 FROM owners o WHERE o.cid=c.id)) DESC, indexed_at NULLS FIRST LIMIT ?2`)
@@ -677,15 +692,15 @@ async function cron(env: Env) {
   // Ledger: je Lauf die drei am längsten nicht gelesenen, je bis zu 20.000 Blöcke.
   const led = (await env.DB.prepare(`SELECT m.id FROM ledger_meta m LEFT JOIN ledger_scan s ON s.id=m.id WHERE m.api IN ('get_transactions','query_blocks')
     ORDER BY s.t NULLS FIRST LIMIT 3`).all<any>()).results;
-  for (const l of led) out['ledger:' + l.id] = await indexLedger(env, l.id).catch(e => ({ error: String(e).slice(0, 200) }));
+  for (const l of frei ? led : []) out['ledger:' + l.id] = await indexLedger(env, l.id).catch(e => ({ error: String(e).slice(0, 200) }));
   // Markt-Runde für den Live-Feed: aktive Sammlungen (Verkauf in 90 Tagen) alle 5 min, andere mit Listings alle 2 h.
   const markt = (await env.DB.prepare(`SELECT c.id FROM collections c LEFT JOIN market_scan m ON m.cid=c.id WHERE c.interface='EXT'
     AND (c.listed > 0 OR c.last_sale > ?1 - 90 * 864e5) AND coalesce(m.t, 0) + CASE WHEN c.last_sale > ?1 - 90 * 864e5 THEN 3e5 ELSE 72e5 END < ?1
     ORDER BY c.last_sale > ?1 - 90 * 864e5 DESC, m.t NULLS FIRST LIMIT ?2`).bind(now, Number(env.MARKT) || 25).all<any>()).results;
-  for (let i = 0; i < markt.length; i += 5) await Promise.all(markt.slice(i, i + 5).map(async c => {
+  for (let i = 0; frei && i < markt.length; i += 5) await Promise.all(markt.slice(i, i + 5).map(async c => {
     out['markt:' + c.id] = await indexCollection(env, c.id, 'EXT', true).catch(e => ({ error: String(e).slice(0, 200) }));
   }));
-  for (const c of results) {
+  for (const c of frei ? results : []) {
     out[c.id] = await indexCollection(env, c.id, c.interface).catch(async e => {
       // Auch Fehlschläge hinten anstellen, sonst belegen kaputte Sammlungen jede Runde alle Plätze.
       await env.DB.prepare('UPDATE collections SET indexed_at=? WHERE id=?').bind(now, c.id).run();
@@ -695,6 +710,9 @@ async function cron(env: Env) {
   }
   out.zustand = await canisterRunde(env).catch(e => ({ error: String(e).slice(0, 200) }));
   out.alarme = await alarme(env).catch(e => ({ error: String(e).slice(0, 200) }));
+  if (!frei) out.schreibbremse = `Tageslimit erreicht (${verbraucht} Zeilen), nur Lesen bis morgen`;
+  const geschrieben = Object.values(out).reduce((n, v: any) => n + (typeof v?.written === 'number' ? v.written : 0), 0);
+  if (geschrieben) await env.DB.prepare('INSERT INTO budget (day, rows) VALUES (?1, ?2) ON CONFLICT (day) DO UPDATE SET rows=rows+excluded.rows').bind(heute, geschrieben).run();
   return out;
 }
 

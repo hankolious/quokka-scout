@@ -109,6 +109,13 @@ test('feedRows: nftGeek-Feed in events', async () => {
     [c, 3140, 3, 'floor', 2999000000, 3000000000], [c, 4534, 4, 'removed', null, 15000000]]);
 });
 
+test('Schreibbremse: Tageslimit', async () => {
+  const { budgetOffen } = await import('../src/lib.ts');
+  assert.equal(budgetOffen(0, 1_500_000), true);
+  assert.equal(budgetOffen(1_499_999, 1_500_000), true);
+  assert.equal(budgetOffen(1_500_000, 1_500_000), false);
+});
+
 test('Telegram: Befehl, Treffer, Nachricht mit DGDG-Link', async () => {
   const { befehl, treffer, nachricht } = await import('../src/telegram.ts');
   assert.deepEqual(befehl('/listing Poked Bots 5,5'), { cmd: '/listing', name: 'Poked Bots', preis: 550000000, arg: 'Poked Bots 5,5' });

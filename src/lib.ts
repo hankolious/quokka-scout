@@ -35,6 +35,9 @@ export function accountId(principal: string, sub: Uint8Array = new Uint8Array(32
   return hex(out);
 }
 
+// Schreibbremse: solange der heutige Verbrauch unter dem Tageslimit liegt, darf der Cron schreiben.
+export const budgetOffen = (verbraucht: number, limit: number) => verbraucht < limit;
+
 export type Listing = { token: number; price: bigint; locked?: bigint | null; seller: string };
 
 // Floor: billigstes Listing, das nicht gerade in einem Kauf gesperrt ist. Preise in e8s.
