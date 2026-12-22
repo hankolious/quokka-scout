@@ -262,7 +262,7 @@ async function portfolio(id, reiter = 'wert') {
   document.title = 'Wallet ' + kurz(id) + ' | Quokka Scout';
   const R = { wert: t('Wert'), nfts: `NFTs (${num(w.tokens.length)})`, aktivitaet: t('Käufe und Verkäufe ({0})', num(w.activity.length)), listings: t('Gelistet ({0})', num(w.listed.length)), erstkaeufe: t('Erstkäufe ({0})', num(w.primary.length)), tokens: 'Tokens', tokentx: t('Token-Transaktionen') };
   app.innerHTML = `<div class="kopf"><div><h1>Wallet <button id="merken" class="klein">${meine().includes(id) ? t('Im Portfolio') : t('Zum Portfolio')}</button></h1>
-      ${w.name ? `<div class="pille">${esc(w.name)}</div>` : ''}${w.principal ? `<div class="mono dim">Principal ${esc(w.principal)}</div>` : ''}<div class="mono dim">Account-ID ${esc(w.account)}</div></div></div>
+      ${w.name ? `<div class="pille">${esc(w.name)}</div>` : ''}<form class="leiste" id="namen"><input id="nname" placeholder="${t('Name, z. B. hank')}" value="${esc(nameZu(id) ?? '')}" maxlength="24" autocomplete="off"><button>${nameZu(id) ? t('Umbenennen') : t('Merken als')}</button>${nameZu(id) ? `<button type="button" id="namenweg" class="klein">${t('Entfernen')}</button>` : ''}</form>${w.principal ? `<div class="mono dim">Principal ${esc(w.principal)}</div>` : ''}<div class="mono dim">Account-ID ${esc(w.account)}</div></div></div>
     ${zahlen([['NFTs', num(w.tokens.length)], ['Sammlungen', num(gruppen.length)], ['Wert nach Floor', icp(wert) + ' ICP' + dollar(wert)],
       ['Gekauft', `${num(w.bought.n)} · ${icp(w.bought.volume)} ICP`], ['Verkauft', `${num(w.sold.n)} · ${icp(w.sold.volume)} ICP`],
       ['Gewinn/Verlust', `<span class="${gv >= 0 ? 'auf' : 'ab'}">${gv >= 0 ? '+' : ''}${icp(gv)} ICP</span>`]])}
@@ -270,6 +270,12 @@ async function portfolio(id, reiter = 'wert') {
     <div class="reiter" role="tablist">${Object.entries(R).map(([k, v]) => `<button role="tab" data-r="${k}" aria-selected="${k === reiter}">${v}</button>`).join('')}</div>
     <div id="inhalt"></div>`;
   app.querySelector('.reiter').onclick = e => { const r = e.target.dataset.r; if (r) location.hash = `#/w/${encodeURIComponent(id)}/${r}`; };
+  app.querySelector('#namen').onsubmit = e => { e.preventDefault();
+    const n = app.querySelector('#nname').value.trim().toLowerCase();
+    if (!/^[a-z0-9_-]{2,24}$/.test(n)) return alert(t('Nur Buchstaben, Ziffern, - und _ (2 bis 24 Zeichen)'));
+    if (namen()[n] && namen()[n] !== id) return alert(t('Dieser Name ist schon vergeben'));
+    namenAendern(id, n); route(); };
+  app.querySelector('#namenweg')?.addEventListener('click', () => { namenAendern(id, null); route(); });
   app.querySelector('#merken').onclick = e => { if (!meine().includes(id)) localStorage.setItem('wallets', JSON.stringify([...meine(), id])); e.target.textContent = t('Im Portfolio'); };
   const el = app.querySelector('#inhalt');
   const inUsd = e8s => KURS && e8s != null ? Math.round(e8s / 1e8 * KURS * 1e4) : null;
@@ -510,6 +516,10 @@ async function snapshotseite() {
 const meine = () => JSON.parse(localStorage.getItem('wallets') ?? '[]');
 // Merkliste der Sammlungen, nur in diesem Browser. Stern-Knopf überall gleich, ein Klick-Handler für alle.
 const gemerkt = () => JSON.parse(localStorage.getItem('merkliste') ?? '[]');
+// Gemerkte Namen für Wallets, nur in diesem Browser: { name: principal oder account }.
+const namen = () => JSON.parse(localStorage.getItem('wallet-namen') ?? '{}');
+const nameZu = id => Object.keys(namen()).find(n => namen()[n] === id);
+const namenAendern = (id, neu) => { const m = namen(); for (const k of Object.keys(m)) if (m[k] === id) delete m[k]; if (neu) m[neu] = id; localStorage.setItem('wallet-namen', JSON.stringify(m)); };
 const stern = cid => `<button class="stern" data-stern="${cid}" aria-pressed="${gemerkt().includes(cid)}" title="${t('Merken')}">${gemerkt().includes(cid) ? '★' : '☆'}</button>`;
 document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-stern]'); if (!b) return;
@@ -523,7 +533,7 @@ async function portfolioseite() {
   const ws = meine();
   app.innerHTML = `<h1>Portfolio</h1><p class="dim">${t('Mehrere Wallets zusammen. Die Liste bleibt nur in diesem Browser.')}</p>
     <form class="leiste" id="add"><input id="neu" placeholder="${t('Principal oder Account-ID')}"><button>${t('Hinzufügen')}</button></form>
-    <p>${ws.map(w => `<span class="pille"><a href="#/w/${esc(w)}">${esc(kurz(w))}</a> <a href="#" data-weg="${esc(w)}" aria-label="${t('Entfernen')}">×</a></span>`).join(' ')}</p><div id="inhalt"></div>`;
+    <p>${ws.map(w => `<span class="pille"><a href="#/w/${esc(w)}">${esc(nameZu(w) ?? kurz(w))}</a> <a href="#" data-weg="${esc(w)}" aria-label="${t('Entfernen')}">×</a></span>`).join(' ')}</p><div id="inhalt"></div>`;
   app.querySelector('#add').onsubmit = e => { e.preventDefault(); const v = app.querySelector('#neu').value.trim();
     if (v && !ws.includes(v)) { localStorage.setItem('wallets', JSON.stringify([...ws, v])); route(); } };
   app.querySelectorAll('[data-weg]').forEach(a => a.onclick = e => { e.preventDefault(); localStorage.setItem('wallets', JSON.stringify(ws.filter(w => w !== a.dataset.weg))); route(); });
@@ -627,6 +637,7 @@ document.getElementById('suche').onsubmit = async e => {
   const v = document.getElementById('q').value.trim();
   if (!v) return;
   if (/^[0-9a-f]{64}$/i.test(v) || /^[a-z0-9]{5}(-[a-z0-9]{1,5})+$/.test(v) && !(await sammlungen()).some(c => c.id === v)) { location.hash = '#/w/' + v; return; }
+  if (namen()[v.toLowerCase()]) { location.hash = '#/w/' + namen()[v.toLowerCase()]; return; }
   // ICNaming-Name (hankolious.ic) zur Wallet. Ohne .ic erst Sammlungen, dann den Namen versuchen.
   const name = async n => (await get('/name/' + encodeURIComponent(n)).catch(() => ({}))).principal;
   if (/^[a-z0-9_-]+\.ic$/i.test(v)) { const p = await name(v); location.hash = p ? '#/w/' + p : '#/'; return; }
