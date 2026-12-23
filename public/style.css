@@ -202,3 +202,7 @@ td .stapel .tot b { display: block; }
 details.canister { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 details.canister summary { cursor: pointer; font-weight: 600; }
 details.canister table { margin-top: 10px; width: 100%; }
+
+/* Hinweisbox: fällt auf, ohne die Seite zu überladen */
+.hinweis-box { border: 1px solid var(--berry); background: var(--panel-2); border-radius: 10px; padding: 12px 16px; margin: 12px 0; color: var(--snow); }
+.hinweis-box a { color: var(--berry-2); font-weight: 700; text-decoration: underline; }

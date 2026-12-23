@@ -422,6 +422,7 @@ async function startseite() {
   const [m, daily, feed] = await Promise.all([get('/market?range=' + bereich), get('/daily'), get('/live?limit=10')]);
   const B = { '24h': t('24 Stunden'), '7d': t('7 Tage'), '30d': t('30 Tage'), all: t('Allzeit') };
   app.innerHTML = `<h1>${t('NFT-Markt auf ICP')}</h1>
+    <div class="hinweis-box"><b>${t('Deine Sammlung fehlt?')}</b> ${t('Trag sie in')} <a href="https://github.com/hankolious/quokka-scout/blob/main/sammlungen.csv" target="_blank" rel="noopener">sammlungen.csv</a> ${t('auf GitHub ein: Canister-ID, Name, EXT oder ICRC7. Dann einen Pull Request öffnen.')}</div>
     ${zahlen([['Verkäufe gesamt', num(m.totals.sales)], ['Volumen gesamt', icp(m.totals.volume) + ' ICP'], ['Volumen USD', usd(m.totals.volume_usd)], ['Sammlungen', num((await sammlungen()).length)]])}
     <h2>${t('Live-Feed')} <a class="klein-link" href="#/feed">${t('alle')}</a></h2><ul class="liste live-raster" id="live">${feed.map(ereignis).join('')}</ul>
     <div class="reiter" role="tablist">${Object.entries(B).map(([k, v]) => `<button role="tab" data-b="${k}" aria-selected="${k === bereich}">${v}</button>`).join('')}</div>
