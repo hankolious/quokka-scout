@@ -39,6 +39,11 @@ async function image(env: Env, cid: string, token: number): Promise<Response> {
   const erst = await imageUrl(env, cid, `/?tokenid=${tokenIdentifier(cid, token)}&type=thumbnail`).catch(() => null);
   return erst?.ok ? erst : imageUrl(env, cid, `/?tokenid=${tokenIdentifier(cid, token)}`);
 }
+// Weiterleitungen nur zu bekannten Gateways. Canister-HTML kann sonst auf beliebige Seiten zeigen.
+const SICHERE_HOSTS = ['ipfs.io', 'cf-assets.yuku.app', 'gateway.filedrive.io', 'd29zz868qz8x9u.cloudfront.net', 'arweave.net'];
+const sicherZiel = (u: string) => { try { const h = new URL(u).hostname; return new URL(u).protocol === 'https:' && (SICHERE_HOSTS.includes(h) || /\.(raw\.ic0\.app|raw\.icp0\.io|ipfs\.w3s\.link|ipfs\.dweb\.link)$/.test(h)); } catch { return false; } };
+// Bilder vom Canister laufen auf unserer Domain: SVG darf dort keine Skripte ausführen.
+const BILD_SICHER = { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'x-content-type-options': 'nosniff' };
 async function imageUrl(env: Env, cid: string, pfad: string): Promise<Response> {
   const agent = await agentFuer(env);
   const a: any = Actor.createActor(httpIdl, { agent, canisterId: cid });
@@ -58,12 +63,12 @@ async function imageUrl(env: Env, cid: string, pfad: string): Promise<Response> 
   // Manche Canister liefern nur eine HTML-Hülle mit <img src="..."> (IPFS, anderer Canister): dorthin weiterleiten.
   if (/text\/html/.test(type)) {
     const src = new TextDecoder().decode(body.subarray(0, 20_000)).match(/<(?:img|video|source)[^>]+src=['"](https:\/\/[^'"]+)['"]/i)?.[1];
-    return src ? new Response(null, { status: 302, headers: { location: src, 'cache-control': 'public, max-age=604800' } }) : new Response('not media', { status: 415 });
+    return src && sicherZiel(src) ? new Response(null, { status: 302, headers: { location: src, 'cache-control': 'public, max-age=604800' } }) : new Response('not media', { status: 415 });
   }
   // SVG, das nur ein externes Bild einbettet (8 Years Gang u. a.): Browser laden das in <img> nicht, also direkt dorthin.
   if (/svg/.test(type) && body.length < 4000) {
     const svg = new TextDecoder().decode(body), hrefs = [...svg.matchAll(/<image[^>]+href=['"](https:\/\/[^'"]+)['"]/gi)];
-    if (hrefs.length === 1) {
+    if (hrefs.length === 1 && sicherZiel(hrefs[0][1])) {
       // Ziel einmal anfragen: Ist dessen Canister leer, gestoppt oder eingefroren, zeigen wir das Platzhalterbild mit roter Schrift.
       const ziel = hrefs[0][1].replace('.raw.ic0.app', '.raw.icp0.io');
       // Jeder 5xx zählt: die Fehlertexte des Gateways schwanken. Den Platzhalter nur eine Stunde merken, falls es vorübergehend war.
@@ -72,7 +77,7 @@ async function imageUrl(env: Env, cid: string, pfad: string): Promise<Response> 
     }
   }
   if (!/^(image|video)\//.test(type)) return new Response('not media', { status: 415 });
-  return new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=604800, immutable', 'access-control-allow-origin': '*' } });
+  return new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=604800, immutable', 'access-control-allow-origin': '*', ...BILD_SICHER } });
 }
 
 // Salden über alle bekannten ICRC-1-Ledger. Mit Account-ID statt Principal geht nur der ICP-Ledger (account_balance).
@@ -477,7 +482,7 @@ async function api(req: Request, env: Env): Promise<Response> {
   }
   if (what === 'img' && id && isPrincipal(id) && /^\d+$/.test(sub ?? '')) {
     // Nur als Rückfall, wenn das Gateway scheitert. Ergebnis im Cloudflare-Cache, damit jeder Canister einmal gefragt wird.
-    const cache = (caches as any).default as Cache, key = new Request(url.toString());
+    const cache = (caches as any).default as Cache, key = new Request(`${url.origin}${url.pathname}?v=2`); // v=2: alte Einträge ohne Sicherheits-Header nicht mehr treffen
     const hit = await cache.match(key);
     if (hit) return hit;
     const res = await image(env, id, Number(sub)).catch(() => new Response('not found', { status: 404 }));
