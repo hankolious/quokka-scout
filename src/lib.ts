@@ -37,6 +37,10 @@ export function accountId(principal: string, sub: Uint8Array = new Uint8Array(32
 
 // Schreibbremse: solange der heutige Verbrauch unter dem Tageslimit liegt, darf der Cron schreiben.
 export const budgetOffen = (verbraucht: number, limit: number) => verbraucht < limit;
+// D1-Kosten je Monat: Freikontingent 50 Mio. geschriebene und 25 Mrd. gelesene Zeilen, darüber 1 $ je Mio. bzw. 0,001 $ je Mio.
+export const d1Kosten = (schreiben: number, lesen: number) => Math.max(0, schreiben - 50e6) / 1e6 + Math.max(0, lesen - 25e9) / 1e6 * 0.001;
+// Hochrechnung auf 30 Tage aus den bisher gezählten Tagen.
+export const monatsPrognose = (summe: number, tage: number) => Math.round(summe / Math.max(tage, 1) * 30);
 
 export type Listing = { token: number; price: bigint; locked?: bigint | null; seller: string };
 

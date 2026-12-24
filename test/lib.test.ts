@@ -116,6 +116,13 @@ test('Schreibbremse: Tageslimit', async () => {
   assert.equal(budgetOffen(1_500_000, 1_500_000), false);
 });
 
+test('Kosten: Freikontingent und Hochrechnung', async () => {
+  const { d1Kosten, monatsPrognose } = await import('../src/lib.ts');
+  assert.equal(d1Kosten(110e6, 2.21e9), 60);
+  assert.equal(d1Kosten(10e6, 1e9), 0);
+  assert.equal(monatsPrognose(3e6, 3), 30e6);
+});
+
 test('Telegram: Befehl, Treffer, Nachricht mit DGDG-Link', async () => {
   const { befehl, treffer, nachricht } = await import('../src/telegram.ts');
   assert.deepEqual(befehl('/listing Poked Bots 5,5'), { cmd: '/listing', name: 'Poked Bots', preis: 550000000, arg: 'Poked Bots 5,5' });

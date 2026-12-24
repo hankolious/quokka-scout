@@ -3,7 +3,7 @@ import { Actor, HttpAgent } from '@icp-sdk/core/agent';
 import { Principal } from '@icp-sdk/core/principal';
 import { decode } from './candid.ts';
 import { befehl, beschreibung, nachricht, sprache, tgText, treffer, type Alert, type Item, type Lang } from './telegram.ts';
-import { budgetOffen, accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, listingDiff, canisterZustand, canisterIds, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
+import { budgetOffen, d1Kosten, monatsPrognose, accountId, extListings, extSales, floor, icpIndexTx, icrc7Owners, icrcIndexTx, inserts, kursAus, listingEvents, listingDiff, canisterZustand, canisterIds, usdE4, ownerChanges, q, srcKey, tokenDaily, tokenIdentifier, type TokenTx } from './lib.ts';
 
 // TOKEN_FULL_MAX: Ledger ohne Index nur bis zu so vielen Blöcken komplett speichern (lokal wegen Plattenplatz), leer = alle.
 type Env = { DB: D1Database; IC_HOST: string; BATCH: string; MARKT?: string; TG_TOKEN?: string; TG_SECRET?: string; TG_API?: string; SCOUT_URL?: string; ADMIN_TOKEN?: string; TOKEN_FULL_MAX?: string; THUMBS?: R2Bucket };
@@ -259,7 +259,7 @@ export async function indexLedger(env: Env, id: string, maxBlocks = 20_000) {
   sql.push(`INSERT OR REPLACE INTO ledger_scan (id,next,full,t) VALUES (${q(id)},${Number(next)},${full},${Date.now()});`);
   const res = await env.DB.batch(sql.map(x => env.DB.prepare(x)));
   if (lost) console.log(id, 'Blöcke im Archiv nicht lesbar:', String(lost));
-  return { full: !!full, from: Number(start), to: Number(next), rows: rows.length, lost: Number(lost), written: res.reduce((n, r) => n + (r.meta.rows_written ?? 0), 0) };
+  return { full: !!full, from: Number(start), to: Number(next), rows: rows.length, lost: Number(lost), written: res.reduce((n, r) => n + (r.meta.rows_written ?? 0), 0), gelesen: res.reduce((n, r) => n + (r.meta.rows_read ?? 0), 0) };
 }
 
 // ICNaming-Name (z. B. hankolious.ic) per Reverse-Lookup, wie nftGeek. Fehler heißt: kein Name.
@@ -402,9 +402,10 @@ export async function indexCollection(env: Env, cid: string, iface: string, nurM
   // cid ist oben als Principal geprüft, deshalb direkt im SQL.
   const res = await env.DB.batch(sql.map(s => env.DB.prepare(s)));
   const written = res.reduce((n, r) => n + (r.meta.rows_written ?? 0), 0);
+  const gelesen = res.reduce((n, r) => n + (r.meta.rows_read ?? 0), 0);
   const newSales = sales.length ? res.filter((_, i) => sql[i].startsWith('INSERT OR IGNORE INTO sales')).reduce((n, r) => n + (r.meta.changes ?? 0), 0) : 0;
   const transfers = res.filter((_, i) => sql[i].startsWith('INSERT OR IGNORE INTO transfers')).reduce((n, r) => n + (r.meta.changes ?? 0), 0);
-  return { owners: owners?.length ?? null, listings: listings?.length ?? null, floor: f?.toString() ?? null, sales: sales.length, newSales, transfers, written };
+  return { owners: owners?.length ?? null, listings: listings?.length ?? null, floor: f?.toString() ?? null, sales: sales.length, newSales, transfers, written, gelesen };
 }
 
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' } });
@@ -688,6 +689,26 @@ export default {
   scheduled: (_: ScheduledController, env: Env) => cron(env),
 };
 
+async function kostenBericht(env: Env, now: number) {
+  const gestern = new Date(now - 864e5).toISOString().slice(0, 10), monat = gestern.slice(0, 7);
+  const tage = (await env.DB.prepare("SELECT day, rows, gelesen FROM budget WHERE day LIKE ?1 || '%'").bind(monat).all<any>()).results;
+  const tag = tage.find(t => t.day === gestern) ?? { rows: 0, gelesen: 0 };
+  const summe = tage.reduce((a, t) => ({ rows: a.rows + t.rows, gelesen: a.gelesen + t.gelesen }), { rows: 0, gelesen: 0 });
+  const schreibenProg = monatsPrognose(summe.rows, tage.length), lesenProg = monatsPrognose(summe.gelesen, tage.length);
+  const chat = await env.DB.prepare("SELECT chat FROM tg_alerts WHERE kind='feed' ORDER BY id LIMIT 1").first<any>();
+  if (!chat) return;
+  const zahl = (n: number) => n.toLocaleString('de-DE');
+  const text = [
+    `📊 Scout Kostenbericht, ${gestern}`,
+    `Cron gestern: ${zahl(tag.rows)} Zeilen geschrieben, ${zahl(tag.gelesen)} gelesen`,
+    `Monat bisher (${tage.length} Tage): ${zahl(summe.rows)} geschrieben, ${zahl(summe.gelesen)} gelesen`,
+    `Prognose Monat: ${zahl(schreibenProg)} geschrieben (Freikontingent 50 Mio.), ${zahl(lesenProg)} gelesen (25 Mrd.)`,
+    `Geschätzte D1-Kosten Monat: ${d1Kosten(schreibenProg, lesenProg).toFixed(2)} $`,
+    `Nicht enthalten: Worker-CPU, Requests, Wallet-Abfragen. Dafür das Cloudflare-Dashboard.`,
+  ].join('\n');
+  await tg(env, 'sendMessage', { chat_id: chat.chat, text, disable_web_page_preview: true });
+}
+
 async function cron(env: Env) {
   const now = Date.now();
   // Schreibbremse: über dem Tageslimit schreibt der Lauf nichts mehr, bis der Tag um ist.
@@ -722,8 +743,12 @@ async function cron(env: Env) {
   out.zustand = await canisterRunde(env).catch(e => ({ error: String(e).slice(0, 200) }));
   out.alarme = await alarme(env).catch(e => ({ error: String(e).slice(0, 200) }));
   if (!frei) out.schreibbremse = `Tageslimit erreicht (${verbraucht} Zeilen), nur Lesen bis morgen`;
-  const geschrieben = Object.values(out).reduce((n, v: any) => n + (typeof v?.written === 'number' ? v.written : 0), 0);
-  if (geschrieben) await env.DB.prepare('INSERT INTO budget (day, rows) VALUES (?1, ?2) ON CONFLICT (day) DO UPDATE SET rows=rows+excluded.rows').bind(heute, geschrieben).run();
+  const summe = (feld: string) => Object.values(out).reduce((n, v: any) => n + (typeof v?.[feld] === 'number' ? v[feld] : 0), 0);
+  const geschrieben = summe('written'), gelesen = summe('gelesen');
+  if (geschrieben || gelesen) await env.DB.prepare('INSERT INTO budget (day, rows, gelesen) VALUES (?1, ?2, ?3) ON CONFLICT (day) DO UPDATE SET rows=rows+excluded.rows, gelesen=gelesen+excluded.gelesen').bind(heute, geschrieben, gelesen).run();
+  // Täglicher Kostenbericht kurz nach Mitternacht UTC, in den allgemeinen Telegram-Chat.
+  const jetzt = new Date(now);
+  if (jetzt.getUTCHours() === 0 && jetzt.getUTCMinutes() < 5) await kostenBericht(env, now);
   return out;
 }
 

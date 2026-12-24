@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS token_daily (id TEXT NOT NULL, day INTEGER NOT NULL, 
 CREATE TABLE IF NOT EXISTS events (cid TEXT NOT NULL, token INTEGER, t INTEGER NOT NULL, kind TEXT NOT NULL, price INTEGER, old INTEGER);
 CREATE INDEX IF NOT EXISTS events_t ON events (t);
 CREATE UNIQUE INDEX IF NOT EXISTS events_u ON events (cid, token, t, kind);
-CREATE TABLE IF NOT EXISTS budget (day TEXT PRIMARY KEY, rows INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS budget (day TEXT PRIMARY KEY, rows INTEGER NOT NULL DEFAULT 0, gelesen INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS market_scan (cid TEXT PRIMARY KEY, t INTEGER);
 -- Telegram-Alarme je Chat und wie weit die neuen Einträge schon abgeglichen sind (rowid je Tabelle).
 CREATE TABLE IF NOT EXISTS tg_alerts (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, kind TEXT NOT NULL, cid TEXT, account TEXT, principal TEXT, max INTEGER, lang TEXT, created INTEGER, thread INTEGER);

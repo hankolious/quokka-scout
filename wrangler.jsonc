@@ -7,7 +7,7 @@
   // Jede Minute: Kurs, Ledger, Listings der aktiven Sammlungen, dann die am längsten nicht indexierten, dann Telegram.
   // GESTOPPT 22.12.2026 auf Hanks Ansage (60 USD in zwei Tagen). Erst nach Kostenprüfung mit Hank wieder einschalten.
   // Vorher: "crons": ["* * * * *"]
-  "triggers": { "crons": [] },
+  "triggers": { "crons": ["*/5 * * * *"] },
   "vars": { "IC_HOST": "https://icp-api.io", "BATCH": "10", "SCOUT_URL": "https://scout.quokka-hub.com" },
   "routes": [{ "pattern": "scout.quokka-hub.com", "custom_domain": true }],
   "workers_dev": true,
