@@ -820,14 +820,26 @@ async function tg(env: Env, method: string, body: unknown) {
 }
 // thread: Thema in einer Gruppe mit Themen (Forum), sonst landet die Nachricht im allgemeinen Chat.
 const senden = (env: Env, chat: number, text: string, thread?: number | null) => tg(env, 'sendMessage', { chat_id: chat, text, disable_web_page_preview: true, ...(thread ? { message_thread_id: thread } : {}) });
-// Mit Bild: Vorschaubild als Foto, Text als Bildunterschrift (max. 1024 Zeichen). Ohne Bild oder bei Fehler nur Text.
+// Foto für Telegram: erst das Vorschaubild aus R2, sonst das Original von der Bild-Adresse aus dem Abzug (wie auf der Seite).
+async function fotoFuer(env: Env, cid: string, token: number): Promise<{ buf: ArrayBuffer; type: string } | null> {
+  const r2 = await thumbObjekt(env, cid, token).catch(() => null);
+  if (r2) return { buf: await r2.arrayBuffer(), type: 'image/webp' };
+  const m: any = await env.DB.prepare('SELECT coalesce(thumb, url) src FROM media WHERE cid=? AND token=?').bind(cid, token).first();
+  if (!/^https:\/\//.test(m?.src ?? '')) return null;
+  const res = await fetch(m.src, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+  const type = res?.headers.get('content-type')?.split(';')[0] ?? '';
+  if (!res?.ok || !/^image\/(jpeg|png|webp|gif)$/.test(type)) return null;
+  const buf = await res.arrayBuffer();
+  return buf.byteLength <= 5_000_000 ? { buf, type } : null;
+}
+// Mit Bild: Foto, Text als Bildunterschrift (max. 1024 Zeichen). Ohne Bild oder bei Fehler nur Text.
 async function sendenMitBild(env: Env, chat: number, text: string, thread: number | null | undefined, cid?: string, token?: number | null) {
-  const o = cid && token != null ? await thumbObjekt(env, cid, token).catch(() => null) : null;
+  const o = cid && token != null ? await fotoFuer(env, cid, token).catch(() => null) : null;
   if (o && text.length <= 1024) {
     const f = new FormData();
     f.append('chat_id', String(chat)); f.append('caption', text);
     if (thread) f.append('message_thread_id', String(thread));
-    f.append('photo', new Blob([await o.arrayBuffer()], { type: 'image/webp' }), 'nft.webp');
+    f.append('photo', new Blob([o.buf], { type: o.type }), `nft.${o.type.split('/')[1]}`);
     const r: any = await fetch(`${env.TG_API ?? 'https://api.telegram.org'}/bot${env.TG_TOKEN}/sendPhoto`, { method: 'POST', body: f }).then(x => x.json()).catch(() => null);
     if (r?.ok) return r;
     console.log('tg: Foto abgelehnt', r?.description);
