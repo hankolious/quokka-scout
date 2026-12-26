@@ -825,8 +825,8 @@ async function fotoFuer(env: Env, cid: string, token: number): Promise<{ buf: Ar
   const r2 = await thumbObjekt(env, cid, token).catch(() => null);
   if (r2) return { buf: await r2.arrayBuffer(), type: 'image/webp' };
   const m: any = await env.DB.prepare('SELECT coalesce(thumb, url) src FROM media WHERE cid=? AND token=?').bind(cid, token).first();
-  if (!/^https:\/\//.test(m?.src ?? '')) return null;
-  const res = await fetch(m.src, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+  // Ohne Adresse im Abzug holt der Worker das Bild direkt vom Canister, wie die Bild-Route.
+  const res = /^https:\/\//.test(m?.src ?? '') ? await fetch(m.src, { signal: AbortSignal.timeout(8000) }).catch(() => null) : await image(env, cid, token).catch(() => null);
   const type = res?.headers.get('content-type')?.split(';')[0] ?? '';
   if (!res?.ok || !/^image\/(jpeg|png|webp|gif)$/.test(type)) return null;
   const buf = await res.arrayBuffer();

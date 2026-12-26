@@ -46,6 +46,8 @@ function pic(c, token, row = {}, alt = '', big = false) {
 function quelle(c, token, row, alt, big) {
   const ext = c.interface === 'EXT' && token != null ? `https://${c.id}.raw.icp0.io/?tokenid=${tid(c.id, token)}` : null;
   const m = row.media && !/\.glb(\?|$)/i.test(row.media) ? row.media : null;
+  // Keine Bild-Adresse in der Datenbank (Sammlung ohne Medien-Einträge): direkt über unseren Worker, der das Bild vom Canister holt.
+  if (!m && !row.thumb && token != null && !SVG_DOC.has(c.id)) return `<img loading="lazy" alt="${esc(alt)}" src="${API}/img/${c.id}/${token}" data-cid="${c.id}" data-token="${token}">`;
   const src = big ? (m ?? row.thumb ?? ext) : (row.thumb ?? (ext && ext + '&type=thumbnail') ?? m);
   if (!src) return leer;
   if (SVG_DOC.has(c.id) && ext) return `<object type="image/svg+xml" data="${esc(ext)}" aria-label="${esc(alt)}"></object>`;
